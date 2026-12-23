@@ -1,0 +1,214 @@
+// The Git projects in one sandbox: the one it was made for, and more that the person added later, such as the API behind an
+// app. Each is a copy of its own, with its own branch. Nothing in the real projects changes.
+// Copies are made in two steps: a clean clone on this computer, in the folder that the sandbox can read, and from there one
+// in the sandbox, where Claude works. So links, uncommitted files and the settings of the real project stay out.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import * as sbx from './sbx.mjs';
+import { git, gitList, gitOk, gitText, stripCredentials, withoutOwnFilters } from './git.mjs';
+import { getProfile } from './profiles.mjs';
+import { loadState, settle, stagingPath, updateState } from './state.mjs';
+import { looksSecret } from './risky.mjs';
+import { clean, plural } from './text.mjs';
+import { UserError, notGit } from './errors.mjs';
+import { tilde } from './self.mjs';
+
+const COPIES = '.projects'; // in the folder that the sandbox can read
+const INSIDE = `/run/sandbox/source/${COPIES}`; // the same folder, as the sandbox sees it
+
+// Checks a project and collects everything worth telling the person before it is copied.
+export async function inspectRepo(input) {
+  const folder = path.resolve(input);
+  if (!fs.existsSync(folder)) throw new UserError(`This folder does not exist: ${folder}`, { code: 2 });
+  const top = await git(folder, ['rev-parse', '--show-toplevel'], { allowFail: true });
+  if (top.code !== 0 || !top.stdout.trim()) throw notGit('sandbox create ~/code/my-app');
+  const repoPath = fs.realpathSync(top.stdout.replace(/\r?\n$/, ''));
+  if (repoPath === os.homedir()) throw new UserError('Your whole home folder is a Git project. Choose a smaller project instead.');
+  if (!(await gitOk(repoPath, ['rev-parse', '--verify', 'HEAD^{commit}']))) {
+    throw new UserError('This project has no commits yet, so there is nothing to copy.', { next: 'Make a first commit, then try again.' });
+  }
+  const branch = await gitText(repoPath, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { allowFail: true });
+  if (!branch) throw new UserError('This project is not on a branch right now.', { next: 'Switch to a branch first, for example: git switch main' });
+
+  const [commit, status, origin, files] = await Promise.all([
+    gitText(repoPath, ['rev-parse', 'HEAD']),
+    gitList(repoPath, ['status', '--porcelain', '-z', '--untracked-files=normal', '--ignore-submodules=dirty'], { env: await withoutOwnFilters(repoPath) }),
+    gitText(repoPath, ['remote', 'get-url', 'origin'], { allowFail: true }),
+    gitList(repoPath, ['ls-tree', '-r', '--name-only', '-z', 'HEAD']),
+  ]);
+  const onRemote = origin ? await gitText(repoPath, ['for-each-ref', '--count=1', '--contains', commit, '--format=%(refname)', 'refs/remotes/origin']) : '';
+  return {
+    repoPath,
+    repoName: path.basename(repoPath),
+    branch,
+    commit,
+    uncommitted: status.length,
+    origin: origin ? stripCredentials(origin) : null,
+    basePushed: Boolean(onRemote),
+    secrets: files.filter(looksSecret),
+    submodules: files.includes('.gitmodules'),
+    lfs: files.includes('.gitattributes') && /filter=lfs/.test(await gitText(repoPath, ['show', 'HEAD:.gitattributes'])),
+  };
+}
+
+// The clean copy on this computer. Only the current branch: other branches and tags may hold things you did not mean to share.
+export async function copyRepo(repo, target, profile) {
+  const depth = profile.history === 'none' ? ['--depth', '1'] : [];
+  await git(null, ['clone', '--quiet', '--no-local', '--no-hardlinks', '--single-branch', '--no-tags', '--template=', ...depth, '--branch', repo.branch, '--', repo.repoPath, target], { timeout: 600000 });
+  if ((await gitText(target, ['rev-parse', 'HEAD'])) !== repo.commit) throw new Error('Your project changed while it was being copied. Try again.');
+  if (repo.origin) await git(target, ['remote', 'set-url', 'origin', repo.origin]);
+  else await git(target, ['remote', 'remove', 'origin']);
+}
+
+// What we keep of a project, to be able to send its work later.
+export const factsOf = (repo) => ({ baseBranch: repo.branch, baseCommit: repo.commit, basePushed: repo.basePushed, origin: repo.origin });
+
+// All projects of a sandbox. "as" is the folder in the sandbox. The first is the one that it was made for, with "as" empty.
+export const projectsOf = (box) => [{ ...box, as: '' }, ...(box.projects || [])];
+export const saveProject = (name, as, values) =>
+  updateState((s) => Object.assign(as ? s.sandboxes[name].projects.find((p) => p.as === as) : s.sandboxes[name], values));
+
+const isFolder = (file) => fs.statSync(file, { throwIfNoEntry: false })?.isDirectory() ?? false;
+export const loose = (name) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+// The system asks the person before a program looks in these.
+const PRIVATE = new Set(['library', 'desktop', 'documents', 'downloads', 'pictures', 'movies', 'music', 'applications', 'public', 'appdata', 'node_modules']);
+const foldersIn = (folder) => {
+  try {
+    return fs.readdirSync(folder, { withFileTypes: true }).filter((f) => f.isDirectory() && !f.name.startsWith('.')).map((f) => f.name);
+  } catch {
+    return [];
+  }
+};
+
+// Where a project is that Claude asks for. Claude only knows the name that the person used. So this looks beside the projects
+// it already has, then beside every other project, and then a little deeper in the home folder. Null if it is nowhere.
+export function findProject(asked, box) {
+  if (/^~|[\\/]/.test(asked)) {
+    const file = asked.startsWith('~') ? path.join(os.homedir(), asked.slice(1)) : path.resolve(box.repoPath, asked);
+    if (isFolder(file)) return fs.realpathSync.native(file);
+    asked = path.basename(asked);
+  }
+  const parents = (projects) => projects.map((p) => path.dirname(p.repoPath));
+  const near = [...new Set([...parents(projectsOf(box)), ...parents(Object.values(loadState().sandboxes).flatMap(projectsOf)), os.homedir()])];
+  const isIt = [(name) => name === asked, (name) => loose(name) === loose(asked)];
+  const search = (folders) => {
+    const seen = folders.map((folder) => [folder, foldersIn(folder)]);
+    for (const same of isIt) for (const [folder, names] of seen) {
+      const found = names.filter(same).map((name) => path.join(folder, name));
+      const best = found.find((one) => fs.existsSync(path.join(one, '.git'))) ?? found[0];
+      if (best) return [fs.realpathSync.native(best), []];
+    }
+    return [null, seen.flatMap(([folder, names]) => names.filter((n) => !PRIVATE.has(n.toLowerCase())).map((n) => path.join(folder, n)))];
+  };
+  if (!loose(asked)) return null;
+  let [found] = search(near);
+  let folders = [os.homedir()];
+  for (let depth = 0; !found && depth < 3 && folders.length; depth++) [found, folders] = search(folders.filter((f) => !fs.existsSync(path.join(f, '.git'))).slice(0, 2000));
+  return found;
+}
+
+// What the panel says about a project that Claude asks for. It looks again only now and then: this runs every two seconds.
+const known = new Map();
+export async function describeProject(asked, box) {
+  const key = `${box.repoPath} ${asked}`;
+  const last = known.get(key);
+  if (last && Date.now() - last.at < 15000) return last.said;
+  const said = await lookAt(asked, box);
+  known.set(key, { at: Date.now(), said });
+  return said;
+}
+async function lookAt(asked, box) {
+  const folder = findProject(asked, box);
+  if (!folder) return { shown: clean(asked), about: 'There is no such project here', canGive: false };
+  const shown = clean(tilde(folder));
+  try {
+    const repo = await inspectRepo(folder);
+    if (projectsOf(box).some((p) => p.repoPath === repo.repoPath)) return { shown, about: 'It is in this sandbox already', canGive: true };
+    return {
+      shown: clean(tilde(repo.repoPath)),
+      about: `Project, a copy of ${clean(repo.branch)}`,
+      canGive: true,
+      warning: [
+        repo.uncommitted ? `${plural(repo.uncommitted, 'file')} that you did not commit ${repo.uncommitted === 1 ? 'stays' : 'stay'} out.` : '',
+        repo.secrets.length ? `Claude can read ${repo.secrets.slice(0, 2).map(clean).join(' and ')}${repo.secrets.length > 2 ? ` and ${repo.secrets.length - 2} more` : ''}, which may hold secrets.` : '',
+      ].filter(Boolean).join(' ') || undefined,
+    };
+  } catch (error) {
+    if (!(error instanceof UserError)) throw error;
+    return { shown, about: `Can't be added. ${error.exitCode === 2 ? 'It is not a Git project.' : error.message}`, canGive: false };
+  }
+}
+export const isGitProject = async (folder) => (await git(folder, ['rev-parse', '--verify', 'HEAD^{commit}'], { allowFail: true })).code === 0;
+
+// The folder of the first project has the name of the sandbox. A link with its real name makes "../shop-app" work too.
+const MAKE_ROOM = 'set -e; install -d -o agent -g agent "$1"; [ -e "$3" ] || [ -L "$3" ] || ln -s "$2" "$3"';
+const CLONE = `
+set -e
+git clone --quiet --no-hardlinks "$1" "$2"
+cd "$2"
+git config user.name 'Claude (sandbox)'
+git config user.email 'sandbox@localhost.invalid'
+git switch --quiet --create "$3"
+test "$(git rev-parse HEAD)" = "$4"
+`;
+
+// Puts a copy of one more project in a sandbox. Returns { as, vmPath, repo, isNew }.
+export async function addProject(name, input, asked = null) {
+  const box = loadState().sandboxes[name];
+  const repo = await inspectRepo(input);
+  const there = projectsOf(box).find((p) => p.repoPath === repo.repoPath);
+  if (there) return { as: there.as, vmPath: there.vmPath, repo, isNew: false };
+  const base = clean(repo.repoName).replace(/^\.+/, '') || 'project';
+  const staging = stagingPath(name);
+  if (!fs.existsSync(path.join(staging, '.git'))) throw new UserError(`The files of ${name} are gone.`, { next: `Remove it: sandbox remove ${name}` });
+  const up = path.posix.dirname(box.vmPath);
+  // Takes the name in one step, so that two projects at once never get the same one.
+  const as = updateState((s) => {
+    const b = s.sandboxes[name];
+    const taken = [box.repoName, path.posix.basename(box.vmPath), ...(b.projects || []).map((p) => p.as), ...(b.adding || [])];
+    let free = base;
+    for (let n = 2; taken.includes(free); n++) free = `${base}-${n}`;
+    b.adding = [...(b.adding || []), free];
+    return free;
+  });
+  const target = path.join(staging, COPIES, as);
+  const vmPath = path.posix.join(up, as);
+  try {
+    fs.rmSync(target, { recursive: true, force: true }); // from an attempt that was broken off
+    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+    await copyRepo(repo, target, getProfile(box.profile));
+    await sbx.script(name, MAKE_ROOM, [vmPath, box.vmPath, path.posix.join(up, box.repoName)], { root: true });
+    await sbx.script(name, CLONE, [`${INSIDE}/${as}`, vmPath, box.branch, repo.commit], { timeout: 600000 });
+  } catch (error) {
+    fs.rmSync(target, { recursive: true, force: true });
+    await sbx.script(name, 'rm -rf "$1"', [vmPath], { root: true, allowFail: true });
+    updateState((s) => (s.sandboxes[name].adding = s.sandboxes[name].adding.filter((a) => a !== as)));
+    throw error;
+  }
+  updateState((s) => {
+    const b = s.sandboxes[name];
+    b.adding = b.adding.filter((a) => a !== as);
+    b.projects = [...(b.projects || []), { as, repoPath: repo.repoPath, repoName: repo.repoName, stagingPath: target, vmPath, branch: box.branch, ...factsOf(repo), sentCommits: [], asked, at: new Date().toISOString() }];
+    remember(s, name);
+  });
+  return { as, vmPath, repo, isNew: true };
+}
+
+// A new sandbox for the same project starts with the same ones, unless the person switches them off.
+const remember = (s, name) => (s.together = { ...s.together, [s.sandboxes[name].repoPath]: (s.sandboxes[name].projects || []).map((p) => p.repoPath) });
+export const rememberTogether = (repoPath, folders) => updateState((s) => (s.together = { ...s.together, [repoPath]: folders }));
+export const usedTogether = (repoPath) => (loadState().together?.[repoPath] || []).filter((folder) => fs.existsSync(path.join(folder, '.git')));
+
+// Takes a project out again. The caller has checked that no work is lost.
+export async function dropProject(name, as) {
+  const project = loadState().sandboxes[name].projects.find((p) => p.as === as);
+  await sbx.script(name, 'rm -rf "$1"', [project.vmPath], { root: true });
+  fs.rmSync(path.join(stagingPath(name), COPIES, project.as), { recursive: true, force: true });
+  updateState((s) => {
+    s.sandboxes[name].projects = s.sandboxes[name].projects.filter((p) => p.as !== as);
+    settle(s.sandboxes[name], project.asked);
+    remember(s, name);
+  });
+  return project;
+}

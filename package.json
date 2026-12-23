@@ -1,0 +1,15 @@
+{
+  "name": "sandbox",
+  "version": "0.1.0",
+  "description": "Open Claude Code in an isolated microVM, from Claude Desktop or a terminal",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "bin": { "sandbox": "bin/sandbox.mjs" },
+  "scripts": {
+    "test": "node --test test/unit.test.mjs",
+    "test:panel": "node test/panel.mjs",
+    "test:acceptance": "node test/acceptance.mjs"
+  }
+}

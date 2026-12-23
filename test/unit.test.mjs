@@ -1,0 +1,486 @@
+// Fast tests that need no sandbox and no network: node --test test/unit.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox unit '));
+process.env.SANDBOX_ROOT = path.join(temp, 'root');
+process.env.SANDBOX_CLAUDE_DIR = path.join(temp, 'claude');
+test.after(() => fs.rmSync(temp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+
+const { clean, cleanBlock, wrap, closest, ago } = await import('../src/text.mjs');
+const { NAME, newName, slug, stagingPath, saveSandbox, loadState, findSandbox, forgetSandbox, updateState } = await import('../src/state.mjs');
+const { parseHost, getProfile, DEFAULT_PROFILES } = await import('../src/profiles.mjs');
+const { stripCredentials, branchProblem, serverPage } = await import('../src/git.mjs');
+const { canHideCode, riskOf, looksSecret } = await import('../src/risky.mjs');
+const { guide, managedSettings, ACCOUNT_TOOLS, APP_TOOLS } = await import('../src/managed.mjs');
+const { findProject, inspectRepo, rememberTogether, usedTogether } = await import('../src/projects.mjs');
+const { describeApp, portsIn } = await import('../src/apps.mjs');
+const { throwawayRepo } = await import('../src/commands/doctor.mjs');
+const { git } = await import('../src/git.mjs');
+const { ui } = await import('../src/ui.mjs');
+const { table } = await import('../src/table.mjs');
+const { rank } = await import('../src/pick.mjs');
+const { snapshot } = await import('../src/commands/watch.mjs');
+const { getTools } = await import('../src/config.mjs');
+const { reader, stepOf } = await import('../src/commands/talk.mjs');
+const { typedPath } = await import('../src/commands/permissions.mjs');
+const { plan } = await import('../src/commands/setup.mjs');
+const { askedPath, canTakeBack, kindOf, describe, giveIn, lookUp, takeAllBack, takeBack, warningFor, whyNot } = await import('../src/files.mjs');
+const { paths } = await import('../src/paths.mjs');
+const { forgetName, launcherPath, withRealName } = await import('../src/self.mjs');
+const mac = await import('../platform/mac.mjs');
+const windows = await import('../platform/windows.mjs');
+
+test('terminal control characters from the sandbox are removed', () => {
+  assert.equal(clean('a\u001b[31mred\u0007\r\u009b2J\u202eevil'), 'a?[31mred???2J?evil');
+  assert.equal(cleanBlock('one\u001b]0;x\u0007\n\ttwo'), 'one?]0;x?\n\ttwo');
+  assert.equal(clean('smørrebrød 日本 🎉'), 'smørrebrød 日本 🎉');
+});
+
+test('names are safe, readable and never reused', () => {
+  for (const repo of ['My App', '...', 'Ærø & Søn', '-rf', '日本', 'a'.repeat(200), 'x_y.z']) assert.match(newName(repo), NAME);
+  assert.equal(slug('My App!!'), 'my-app');
+  const used = [];
+  for (let i = 0; i < 300; i++) used.push(newName('same', used));
+  assert.equal(new Set(used).size, used.length);
+});
+
+test('only folders for valid names can ever be deleted', () => {
+  for (const bad of ['..', '../x', 'a-', '/', 'a/../../b-abcd', 'a-abcd/..', '', 'A-abcd']) assert.throws(() => stagingPath(bad), bad);
+  assert.equal(path.dirname(stagingPath('a-abcd')), path.join(process.env.SANDBOX_ROOT, 'repos'));
+});
+
+test('one website at a time: no wildcards, IP addresses or local names', () => {
+  assert.equal(parseHost('PyPI.org'), 'pypi.org');
+  assert.equal(parseHost('https://user:pw@pypi.org/simple?x=1'), 'pypi.org');
+  assert.equal(parseHost('pypi.org/simple'), 'pypi.org');
+  for (const bad of ['', '*', '**', '*.com', 'com', 'localhost', '127.0.0.1', '10.0.0.1/8', '[::1]', '2130706433', '0x7f.1', 'http://127.1/', 'printer.local', 'host.docker.internal', 'a..b', '-a.com', 'a.com:8080', 'a.com,b.com', 'a b.com', '--sandbox.x y']) {
+    assert.throws(() => parseHost(bad), undefined, bad);
+  }
+});
+
+test('profiles: connectors are always closed and npm is download only', () => {
+  for (const name of Object.keys(DEFAULT_PROFILES)) {
+    const p = getProfile(name);
+    for (const host of ['mcp-proxy.anthropic.com', 'bridge.claudeusercontent.com']) assert.ok(p.deny.some((d) => d.host === host), `${name} ${host}`);
+    for (const rule of [...p.allow, ...p.deny, ...p.downloadOnly]) assert.ok(rule.why, `${rule.host} needs a reason`);
+    assert.ok(p.allow.every((a) => a.access === 'read'));
+  }
+  assert.deepEqual(getProfile('strict').allow, []);
+  // An old or edited file can add profiles, but can't loosen the built-in ones or open connectors.
+  fs.mkdirSync(process.env.SANDBOX_ROOT, { recursive: true });
+  const file = path.join(process.env.SANDBOX_ROOT, 'profiles.json');
+  fs.writeFileSync(file, JSON.stringify({ strict: { allow: [{ host: 'evil.example' }], deny: [] }, python: { allow: [{ host: 'pypi.org' }] } }));
+  assert.deepEqual(getProfile('strict'), { name: 'strict', ...DEFAULT_PROFILES.strict });
+  assert.equal(getProfile('python').allow[0].access, 'read');
+  assert.ok(getProfile('python').deny.some((d) => d.host === 'mcp-proxy.anthropic.com'));
+  fs.writeFileSync(file, JSON.stringify({ all: { allow: [{ host: '**' }] } }));
+  assert.throws(() => getProfile('strict'));
+  fs.unlinkSync(file);
+  assert.equal(getProfile('strict').history, 'none');
+  for (const bad of ['nope', '__proto__', 'constructor', 'toString']) assert.throws(() => getProfile(bad));
+});
+
+test('passwords and tokens are removed from remote addresses', () => {
+  assert.equal(stripCredentials('https://me:ghp_secret@github.com/o/r.git'), 'https://github.com/o/r.git');
+  assert.equal(stripCredentials('https://ghp_secret@github.com/o/r.git?token=x#y'), 'https://github.com/o/r.git');
+  assert.equal(stripCredentials('git@github.com:o/r.git'), 'git@github.com:o/r.git');
+  assert.equal(stripCredentials('/some/path with space'), '/some/path with space');
+});
+
+test('protected and invalid branches are refused', async () => {
+  for (const bad of ['main', 'Main', 'master', 'develop', 'release/1.0', 'RELEASE/2', 'refs/heads/main', 'HEAD', '-f', 'a..b', 'a b', 'x~1', '', '@{-1}', '+main', 'a:main']) {
+    assert.ok(await branchProblem(bad, 'trunk2'), bad);
+  }
+  assert.ok(await branchProblem('Company-Default', 'company-default'));
+  assert.equal(await branchProblem('claude/app-abcd', 'main'), null);
+  assert.equal(await branchProblem('feature/main-menu', 'main'), null);
+});
+
+test('the page for a new pull request is known for each server, and lookalikes are not', () => {
+  for (const [address, kind, url] of [
+    ['git@github.com:o/r.git', 'github', 'https://github.com/o/r'], ['https://github.com/o/r', 'github', 'https://github.com/o/r'], ['ssh://git@github.com/o/r.git', 'github', 'https://github.com/o/r'],
+    ['git@github.com-work:o/r.git', 'github', 'https://github.com/o/r'], ['git@github.company.com:o/r.git', 'github', 'https://github.company.com/o/r'],
+    ['git@gitlab.com:group/sub/r.git', 'gitlab', 'https://gitlab.com/group/sub/r'], ['git@bitbucket.org:o/r.git', 'bitbucket', 'https://bitbucket.org/o/r'],
+    ['git@ssh.dev.azure.com:v3/org/project/r', 'azure', 'https://dev.azure.com/org/project/_git/r'],
+  ]) {
+    const page = serverPage(address);
+    assert.deepEqual([page?.kind, page?.url], [kind, url], address);
+    const pull = new URL(page.newPull('main', 'claude/a&b#c', 'Add "x"', 'why & how'));
+    assert.ok(pull.href.startsWith(`${url}/`) && !pull.hash, pull.href);
+    assert.ok(decodeURIComponent(pull.href).includes('claude/a&b#c'), pull.href);
+  }
+  for (const no of ['https://github.com.evil.example/o/r', 'https://evil.example/github.com/o/r', 'https://evilgithub.com/o/r', 'https://github.com@evil.example/o/r', '/tmp/r.git', '', null]) assert.equal(serverPage(no), null, no);
+});
+
+test('Claude asks for a project by the name that the person used, and the exact name wins', async () => {
+  const code = path.join(temp, 'code');
+  for (const name of ['shop-app', 'shop-api', 'shop_system-config', 'Shop API']) await throwawayRepo(path.join(code, name));
+  const at = (name) => fs.realpathSync(path.join(code, name));
+  const box = { repoPath: path.join(code, 'shop-app') };
+  assert.equal(findProject('shop-api', box), at('shop-api'));
+  assert.equal(findProject('shop system config', box), at('shop_system-config'));
+  assert.equal(findProject('../shop-api', box), at('shop-api'));
+  assert.equal(findProject(path.join(code, 'shop-api'), box), at('shop-api'));
+  for (const no of ['...', '-', '']) assert.equal(findProject(no, box), null, no);
+});
+
+test('what Claude asks for says what it is, and an app only has real ports', () => {
+  assert.deepEqual(['~/a.png', 'project:shop-api', 'app:3000', 'send:', '/x/project:y'].map(kindOf), ['file', 'project', 'app', 'send', 'file']);
+  assert.deepEqual(portsIn('app:3000,4000'), [3000, 4000]);
+  for (const bad of ['app:', 'app:0', 'app:99999', 'app:22', 'app:3000;id', 'app:a']) assert.deepEqual(portsIn(bad), [], bad);
+  assert.equal(describeApp('app:80').canGive, false);
+});
+
+test('a new sandbox offers the projects of the last time, if they are still there', async () => {
+  const { folder: real } = await throwawayRepo(path.join(temp, 'together'));
+  rememberTogether('/a', [real, '/gone']);
+  assert.deepEqual(usedTogether('/a'), [real]);
+  assert.deepEqual(usedTogether('/b'), []);
+});
+
+test('risky and secret-looking files are recognised', () => {
+  for (const f of ['.github/workflows/ci.yml', 'package.json', 'web/package.json', 'package-lock.json', 'Makefile', 'src/App.csproj', 'Directory.Build.props', 'x.targets', '.vscode/tasks.json', '.claude/settings.json', '.mcp.json', '.husky/pre-commit', '.gitmodules', 'run.sh', 'Setup.PS1', 'CLAUDE.md', 'Dockerfile', '.gitlab-ci.yml', 'project.godot', 'addons/x/tool.gd']) assert.ok(riskOf(f), f);
+  for (const f of ['src/index.js', 'README.md', 'docs/package.json.md', 'makefile.txt']) assert.equal(riskOf(f), null, f);
+  assert.ok(canHideCode('src/pay.js') && canHideCode('tool') && !canHideCode('art/hero.PNG'));
+  for (const f of ['.env', 'api/.env.production', 'key.pem', 'id_ed25519', 'secrets.yaml']) assert.ok(looksSecret(f), f);
+  for (const f of ['.env.example', '.env.sample', 'src/env.ts', 'keyboard.js']) assert.ok(!looksSecret(f), f);
+});
+
+test('managed settings: quiet inside the VM, no tools on the real computer', () => {
+  const strict = managedSettings({ name: 'a-abcd', profile: getProfile('strict'), repoName: 'a' });
+  const web = managedSettings({ name: 'a-abcd', profile: getProfile('web'), repoName: 'a' });
+  for (const s of [strict, web]) {
+    for (const t of [...APP_TOOLS, ...ACCOUNT_TOOLS]) assert.ok(s.permissions.deny.includes(t));
+    assert.ok(s.permissions.allow.includes('Bash'));
+    assert.equal(s.disableClaudeAiConnectors, true);
+  }
+  assert.ok(strict.permissions.deny.includes('WebSearch') && !strict.permissions.allow.includes('WebSearch'));
+  assert.ok(web.permissions.allow.includes('WebSearch') && !web.permissions.deny.includes('WebSearch'));
+});
+
+test('Claude is told how to ask for a website, and not to skip the checks', () => {
+  const text = guide({ name: 'a-abcd', repoName: 'a' });
+  assert.match(text, /ask-for-website example\.com/);
+  // Where to answer is said before Claude starts to wait.
+  const where = text.search(/Answer in the sandbox panel.*sandbox permissions a-abcd/);
+  assert.ok(where > 0 && where < text.indexOf('ask-for-website example.com'));
+  assert.match(text, /never suggest the "sbx policy approval"/);
+  assert.match(text, /ask-for-files "~\/Desktop\/plan\.png"/);
+});
+
+test('state is saved, found by short name, and forgotten', () => {
+  saveSandbox('shop-ab23', { repoName: 'Shop' });
+  saveSandbox('shop-cd45', { repoName: 'Shop' });
+  saveSandbox('blog-ef67', { repoName: 'Blog' });
+  assert.equal(findSandbox('blog'), 'blog-ef67');
+  assert.equal(findSandbox('shop-ab'), 'shop-ab23');
+  assert.throws(() => findSandbox('shop'), /more than one/);
+  assert.throws(() => findSandbox('nothing'), /no sandbox/);
+  forgetSandbox('blog-ef67');
+  assert.equal(loadState().sandboxes['blog-ef67'], undefined);
+  assert.ok(loadState().usedNames.includes('blog-ef67'));
+  assert.equal(fs.statSync(path.join(process.env.SANDBOX_ROOT, 'state.json')).mode & 0o777, 0o600);
+});
+
+test('projects are checked before anything is created', async () => {
+  await assert.rejects(inspectRepo(path.join(temp, 'missing')), /does not exist/);
+  fs.mkdirSync(path.join(temp, 'plain'));
+  await assert.rejects(inspectRepo(path.join(temp, 'plain')), /not a Git project/);
+  const empty = path.join(temp, 'empty repo');
+  await git(null, ['init', '-q', '-b', 'main', empty]);
+  await assert.rejects(inspectRepo(empty), /no commits/);
+  const { folder } = await throwawayRepo(path.join(temp, 'Real Repo'));
+  fs.writeFileSync(path.join(folder, 'new.txt'), 'x');
+  await git(folder, ['remote', 'add', 'origin', 'https://me:token@example.com/r.git']);
+  const repo = await inspectRepo(path.join(folder, '.'));
+  assert.equal(repo.uncommitted, 1);
+  assert.equal(repo.origin, 'https://example.com/r.git');
+  assert.equal(repo.branch, 'main');
+  assert.equal(repo.basePushed, false);
+  await git(folder, ['checkout', '-q', '--detach']);
+  await assert.rejects(inspectRepo(folder), /not on a branch/);
+});
+
+test('a project folder with its own Git settings can not start a program here', async () => {
+  const { folder } = await throwawayRepo(path.join(temp, 'hostile'));
+  const file = path.join(folder, 'README.md');
+  const proof = path.join(temp, 'it-ran');
+  fs.writeFileSync(path.join(folder, '.git', 'info', 'attributes'), '*.md filter=a=b\n');
+  await git(folder, ['config', 'filter.a=b.clean', `sh -c 'touch "${proof}"; cat'`]);
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('T', 't')); // same size, so Git has to look inside
+  fs.utimesSync(file, 1, 1);
+  assert.equal((await inspectRepo(folder)).uncommitted, 1);
+  assert.ok(!fs.existsSync(proof), 'a filter ran');
+
+  for (const [key, value] of [['core.repositoryformatversion', '1'], ['extensions.partialClone', 'p'], ['remote.p.promisor', 'true'], ['remote.p.url', '/nowhere'], ['remote.p.uploadpack', `touch "${proof}"; false`]]) await git(folder, ['config', key, value]);
+  const { stdout } = await git(folder, ['rev-parse', 'HEAD^{tree}']);
+  fs.rmSync(path.join(folder, '.git', 'objects', stdout.slice(0, 2), stdout.trim().slice(2)));
+  await assert.rejects(inspectRepo(folder));
+  assert.ok(!fs.existsSync(proof), 'a missing file started a program');
+});
+
+test('launchers quote every path', () => {
+  assert.equal(mac.launcher('/a b/node', ["/it's/app.mjs", '$(x)']), `#!/bin/sh\nexec '/a b/node' '/it'\\''s/app.mjs' '$(x)' "$@"\n`);
+  assert.equal(windows.launcher('C:\\Program Files\\node.exe', ['C:\\Users\\A %x% B\\app.mjs']), '@echo off\r\n"C:\\Program Files\\node.exe" "C:\\Users\\A %%x%% B\\app.mjs" %*\r\nexit /b %ERRORLEVEL%\r\n');
+});
+
+test('output never depends on colour, and wraps', () => {
+  let text = '';
+  ui.stream = { isTTY: true, columns: 60, write: (t) => (text += t) };
+  process.env.NO_COLOR = '1';
+  ui.warn('word '.repeat(30));
+  ui.ok('fine');
+  delete process.env.NO_COLOR;
+  assert.ok(!text.includes('\u001b'));
+  assert.match(text, /^Warning: /);
+  assert.match(text, /\nDone: fine\n$/);
+  assert.ok(text.split('\n').every((l) => l.length <= 60));
+  text = '';
+  ui.fields([['Can reach', 'one.example, '.repeat(9)]]);
+  assert.ok(text.split('\n').every((l) => l.length <= 60 && !/^\S/.test(l)));
+  assert.equal(wrap('a b c', 3), 'a b\nc');
+  assert.equal(closest('sned', ['send', 'list']), 'send');
+  assert.equal(closest('zzzzzz', ['send', 'list']), null);
+  assert.equal(ago(new Date(Date.now() - 3 * 3600e3).toISOString()), '3 hours ago');
+});
+
+test('hints can be copied as they are, with or without colour', () => {
+  fs.mkdirSync(paths.bin, { recursive: true });
+  fs.writeFileSync(launcherPath('sandbox'), '');
+  forgetName();
+  const plain = withRealName('sandbox send app-k3fz');
+  assert.notEqual(plain, 'sandbox send app-k3fz');
+  assert.match(plain, /bin\/sandbox"? send app-k3fz$/);
+  assert.equal(withRealName('\u001b[36msandbox send app-k3fz\u001b[39m'), `\u001b[36m${plain}\u001b[39m`);
+  assert.equal(withRealName('Make this sandbox chat work'), 'Make this sandbox chat work');
+  forgetName();
+});
+
+test('the permissions table says everything in words, with what is waiting first', () => {
+  const r = { open: [{ host: 'pypi.org', access: 'read' }], closedOnPurpose: ['Mail'], refused: ['ads.example'], blocked: [{ host: 'a.example', count: 2 }], askedFiles: [{ kind: 'file', shown: '~/a|b.png', about: 'File, 2 KB' }, { kind: 'project', shown: '~/shop-api', about: 'Project, a copy of main' }], files: [{ shown: '~/notes.txt' }], projects: [{ name: 'shop', branch: 'main' }], apps: [{ ports: [3000] }] };
+  assert.match(table(r).split('\n')[2], /Waiting for you.*a\.example.*Closed, tried 2 times/);
+  for (const words of ['~/a/b.png | To read. File, 2 KB', '~/notes.txt | Can read, not change', '~/shop-api | To work in a copy. Project, a copy of main', 'shop | Its own copy, from main', 'localhost:3000 | An app in your browser', 'pypi.org | Downloads only', 'ads.example | You said no', 'Every other website']) assert.ok(table(r).includes(words), words);
+});
+
+test('the sandbox a person means: this project, running, used last', () => {
+  const box = (repoPath, createdAt, more = {}) => ({ status: 'ready', repoPath, createdAt, ...more });
+  const all = {
+    'a-1111': box('/a', '2026-01-01'), 'a-2222': box('/a', '2026-01-03'), 'a-3333': box('/a', '2026-01-02', { openedAt: '2026-01-04' }),
+    'a-4444': box('/a', '2026-01-09'), 'b-5555': box('/b', '2026-01-09'), 'a-6666': { ...box('/a', '2026-01-09'), status: 'creating' },
+  };
+  const running = new Set(['a-1111', 'a-2222', 'a-3333', 'b-5555']);
+  assert.deepEqual(rank(all, running, ['/a']).map((s) => s.name), ['a-3333', 'a-2222', 'a-1111', 'a-4444']);
+  assert.equal(rank(all, running).length, 5);
+  assert.deepEqual(rank(all, running, []), []);
+});
+
+// Windows can't start a script as if it were a program, so the tests with a stand-in for sbx run on a Mac.
+const NO_STAND_IN = process.platform === 'win32';
+test('a first-time setup: every change is shown first, and the rules of someone else are left alone', { skip: NO_STAND_IN }, async (t) => {
+  const before = getTools().sbx;
+  t.after(() => (getTools().sbx = before));
+  const file = path.join(temp, 'new-computer.json');
+  const now = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ policy: null, settings: { 'ssh.agentForwardingEnabled': true, 'browser.enabled': true, 'claude.chrome': false, 'clipboard.textPaste': false, 'clipboard.imagePaste': false, 'mounts.allowSensitiveState': false } }));
+  const fake = path.join(temp, 'sbx-new');
+  fs.writeFileSync(fake, `#!${process.execPath}
+const fs = require('node:fs'), s = JSON.parse(fs.readFileSync(${JSON.stringify(file)})), [a, b, c, d] = process.argv.slice(2);
+if (a === 'diagnose') console.log(JSON.stringify({ checks: [{ name: 'Authentication', status: 'pass' }, s.policy ? { name: 'Global network policy', status: 'pass', message: 'initialized (' + s.policy + ')' } : { name: 'Global network policy', status: 'warn' }] }));
+if (b === 'ls') console.log(JSON.stringify(Object.entries(s.settings).map(([key, value]) => ({ key, value }))));
+if (b === 'init') s.policy = c;
+if (b === 'set') s.settings[c] = d === 'true';
+fs.writeFileSync(${JSON.stringify(file)}, JSON.stringify(s));
+`, { mode: 0o755 });
+  getTools().sbx = fake;
+  const { changes } = await plan();
+  assert.deepEqual(changes.map((c) => c.how), ['sbx policy init deny-all', 'sbx settings set ssh.agentForwardingEnabled false', 'sbx settings set browser.enabled false', 'sbx daemon restart', 'sandbox install']);
+  assert.equal(now().policy, null, 'looking changed something');
+  for (const c of changes.slice(0, 4)) await c.run();
+  assert.equal(now().policy, 'deny-all');
+  assert.ok(Object.values(now().settings).every((on) => on === false));
+  assert.deepEqual((await plan()).changes.map((c) => c.how), ['sandbox install']);
+  fs.writeFileSync(file, JSON.stringify({ ...now(), policy: 'allow-all' }));
+  await assert.rejects(plan(), /another network policy.*left alone/);
+});
+
+test('the panel shows what waits in any running sandbox of the project, the oldest first', { skip: NO_STAND_IN }, async (t) => {
+  const made = (more) => ({ status: 'ready', repoPath: '/a', createdAt: '2026-01-01T00:00:00Z', profile: 'strict', ...more });
+  const boxes = { 'a-1111': made({ openedAt: '2026-01-05T00:00:00Z' }), 'a-2222': made(), 'a-3333': made(), 'a-4444': made(), 'b-5555': made({ repoPath: '/b' }) };
+  for (const [name, box] of Object.entries(boxes)) saveSandbox(name, box);
+  t.after(() => Object.keys(boxes).forEach(forgetSandbox));
+  const asked = (host, day, last = day) => ({ host: `${host}:443`, count: 1, first_seen: `2026-01-0${day}T01:00:00Z`, last_seen: `2026-01-0${last}T01:00:00Z` });
+  const logs = {
+    'a-1111': [asked('new.example', 7), asked('old.example', 6), asked('before-it-was-opened.example', 4), asked('api.github.com', 7), asked('127.0.0.1', 7)],
+    'a-2222': [asked('other.example', 6, 8)],
+    'a-3333': [asked('stopped.example', 6)],
+    'b-5555': [asked('elsewhere.example', 6)],
+  };
+  // A stand-in for sbx: it only prints the log of one sandbox.
+  const fake = path.join(temp, 'sbx');
+  fs.writeFileSync(fake, `#!${process.execPath}\nconsole.log(JSON.stringify({ blocked: ${JSON.stringify(logs)}[process.argv[4]] || [] }))\n`, { mode: 0o755 });
+  getTools().sbx = fake;
+  const list = ['a-1111', 'a-2222', 'b-5555'].map((name) => ({ name, status: 'running' })).concat({ name: 'a-3333', status: 'stopped' });
+  const seen = await snapshot(['/a'], list);
+  assert.equal(seen.current.name, 'a-1111');
+  assert.equal(seen.current.work, null);
+  assert.deepEqual((await snapshot(['/a'], list, { 'a-1111': { commits: 2, unsaved: 0 } })).current.work, { commits: 2, unsaved: 0 });
+  assert.deepEqual(seen.waiting, [{ name: 'a-1111', host: 'old.example' }, { name: 'a-1111', host: 'new.example' }]); // not those of another sandbox
+  assert.equal((await snapshot(['/c'], list)).current, null);
+  assert.equal((await snapshot([], list)).project, null);
+});
+
+test('a file request travels as a website name, and comes back exactly', () => {
+  const travel = (text) => `${Buffer.from(text).reduce((bits, byte) => bits + byte.toString(2).padStart(8, '0'), '').match(/.{1,5}/g).map((b) => 'abcdefghijklmnopqrstuvwxyz234567'[parseInt(b.padEnd(5, '0'), 2)]).join('').match(/.{1,60}/g).join('.')}.files.invalid`;
+  for (const asked of ['a', '~/Desktop/plan.png', 'Skærm "1" ~ $(x).txt', `~/${'very long/'.repeat(12)}x`]) assert.equal(askedPath(travel(asked)), asked);
+  for (const host of ['files.invalid', 'a.files.invalid.example.com', 'pypi.org', 'x_1.files.invalid']) assert.equal(askedPath(host), null);
+});
+
+test('a person can give anything of theirs, with a warning where it matters, but never keys or passwords', () => {
+  const [home, repoPath] = [fs.realpathSync(os.homedir()), fs.realpathSync(temp)];
+  const box = { repoPath };
+  for (const file of ['..', '../..', '.ssh/id_ed25519', '.aws', 'Library/Keychains', 'library/Cookies', 'Library/Application Support/Google/Chrome/Default/History', '.config/gh/hosts.yml', '.claude/.credentials.json', 'code/.env', 'code/.git/config', 'code/id_rsa']) assert.ok(whyNot(path.join(home, file)), file);
+  for (const file of ['', '.claude', '.zshrc', 'Library/Application Support/Godot', '../../etc/hosts']) assert.deepEqual([whyNot(path.join(home, file)), typeof warningFor(path.join(home, file), box)], [null, 'string'], file);
+  for (const file of ['Desktop/plan.png', 'code/my-app', 'Documents', 'code/cookies']) assert.deepEqual([whyNot(path.join(home, file)), warningFor(path.join(home, file), box)], [null, null], file);
+  assert.deepEqual([whyNot(path.join(repoPath, 'draft.txt')), warningFor(path.join(repoPath, 'draft.txt'), box)], [null, null]);
+  assert.ok(whyNot(path.join(repoPath, '.env')));
+  assert.equal(lookUp('~/../../etc/hosts', box), fs.realpathSync('/etc/hosts')); // looked up first, then judged
+  assert.deepEqual([describe('~', box).shown, describe('~', box).canGive], ['~ (your home folder)', true]);
+});
+
+test('a link to a key is seen as the key', { skip: process.platform === 'win32' }, () => {
+  const box = { repoPath: fs.realpathSync(temp) };
+  fs.writeFileSync(path.join(temp, 'id_rsa'), 'x');
+  fs.symlinkSync(path.join(temp, 'id_rsa'), path.join(temp, 'holiday.png'));
+  assert.equal(describe('holiday.png', box).canGive, false);
+});
+
+test('a path that is typed or dragged into a terminal', { skip: process.platform === 'win32' }, () => {
+  for (const typed of ['/a/b c.png', " '/a/b c.png' ", '/a/b\\ c.png ']) assert.equal(typedPath(typed), '/a/b c.png');
+  assert.equal(typedPath('~/x'), path.join(os.homedir(), 'x'));
+});
+
+test('a folder is given at once, whatever its size, without keys and links, and can be taken back', { skip: process.platform !== 'darwin' }, async () => {
+  const box = { repoPath: fs.realpathSync(temp) };
+  const name = 'give-ab23';
+  fs.mkdirSync(path.join(stagingPath(name), '.git'), { recursive: true });
+  const desk = path.join(temp, 'desk');
+  for (const dir of ['sub', '.ssh']) fs.mkdirSync(path.join(desk, dir), { recursive: true });
+  const big = path.join(desk, 'film.mov');
+  fs.writeFileSync(big, 'start');
+  fs.truncateSync(big, 20e9);
+  fs.appendFileSync(big, 'end');
+  for (const [file, text] of [['sub/-C', 'dash'], ['id_rsa', 'key'], ['.ssh/config', 'x']]) fs.writeFileSync(path.join(desk, file), text);
+  fs.symlinkSync('/etc/hosts', path.join(desk, 'link'));
+  const free = () => fs.statfsSync(temp).bavail * fs.statfsSync(temp).bsize;
+  const [before, started] = [free(), Date.now()];
+  const gave = await giveIn(name, box, desk);
+  assert.ok(Date.now() - started < 3000 && before - free() < 5e9, 'it was really copied');
+  assert.deepEqual([gave.to, gave.count, gave.size], ['/run/sandbox/source/.given/desk', 2, '20.0 GB']);
+  assert.deepEqual(gave.left.map((l) => l.files.sort().join()), ['.ssh,id_rsa,link']);
+  const there = path.join(stagingPath(name), '.given');
+  assert.deepEqual(fs.readdirSync(there), ['desk']);
+  assert.deepEqual(fs.readdirSync(path.join(there, 'desk'), { recursive: true }).sort(), ['film.mov', 'sub', 'sub/-C']);
+  fs.writeFileSync(path.join(desk, 'sub/-C'), 'newer');
+  assert.equal(fs.readFileSync(path.join(there, 'desk/sub/-C'), 'utf8'), 'dash');
+  assert.equal((await giveIn(name, { ...box, files: [gave] }, desk)).as, 'desk');
+  assert.equal(fs.readFileSync(path.join(there, 'desk/sub/-C'), 'utf8'), 'newer');
+  assert.equal((await giveIn(name, { ...box, files: [{ ...gave, from: '/other/desk' }] }, desk)).as, '2 desk');
+  assert.ok(canTakeBack(gave) && !canTakeBack({ as: 'desk', to: '/home/agent/files/desk' }));
+  takeBack(name, 'desk');
+  assert.deepEqual(fs.readdirSync(there), ['2 desk']);
+  assert.ok(fs.existsSync(big));
+  await assert.rejects(giveIn(name, box, path.dirname(fs.realpathSync(os.homedir()))), /more than your own files/);
+});
+
+test('a whole home folder: 20,000 files at once, without the folders of programs, and locked files go away too', { skip: process.platform !== 'darwin' }, async () => {
+  const name = 'home-ab23';
+  fs.mkdirSync(path.join(stagingPath(name), '.git'), { recursive: true });
+  const old = process.env.HOME;
+  const home = path.join(fs.realpathSync(temp), 'person');
+  for (let i = 0; i < 100; i++) {
+    fs.mkdirSync(path.join(home, 'code', `p${i}`), { recursive: true });
+    for (let k = 0; k < 200; k++) fs.writeFileSync(path.join(home, 'code', `p${i}`, `${k}.txt`), 'x');
+  }
+  for (const [file, text] of [['.zshrc', 'x'], ['Library/a', 'x'], ['code/p1/.env', 'key'], ['code/p2/Library/a', 'mine'], ['locked/a', 'x'], ['secret', 'x']]) {
+    fs.mkdirSync(path.dirname(path.join(home, file)), { recursive: true });
+    fs.writeFileSync(path.join(home, file), text);
+  }
+  fs.chmodSync(path.join(home, 'secret'), 0o600);
+  const flag = (how) => spawnSync('/usr/bin/chflags', ['-R', how, path.join(home, 'locked')]);
+  flag('uchg');
+  process.env.HOME = home;
+  try {
+    const box = { repoPath: '/elsewhere' };
+    const started = Date.now();
+    const gave = await giveIn(name, box, home);
+    assert.ok(Date.now() - started < 4000, `it took ${Date.now() - started} ms`);
+    assert.deepEqual([gave.count, gave.as, gave.shown], [20003, 'person', '~ (your home folder)']);
+    assert.deepEqual(gave.left.map((l) => l.files.sort().join()), ['code/p1/.env', '.zshrc,Library']);
+    const there = path.join(stagingPath(name), '.given', 'person');
+    assert.deepEqual([fs.readdirSync(there).sort().join(), fs.readdirSync(path.join(there, 'code')).length, fs.readdirSync(path.join(there, 'code/p1')).length], ['code,locked,secret', 100, 200]);
+    await giveIn(name, { ...box, files: [gave] }, path.join(home, 'locked')); // also when the locked folder itself is given
+    takeBack(name, 'person');
+    takeAllBack(name);
+    assert.ok(!fs.existsSync(there) && fs.existsSync(path.join(home, 'code/p1/.env')));
+    const trash = () => fs.readdirSync(path.dirname(path.dirname(stagingPath(name)))).filter((f) => f.startsWith('trash-'));
+    for (let i = 0; i < 80 && trash().length; i++) await new Promise((done) => setTimeout(done, 100));
+    assert.deepEqual(trash(), []);
+  } finally {
+    process.env.HOME = old;
+    flag('nouchg');
+  }
+});
+
+test('where a disk or Windows can only share files, not folders, everything still arrives', async () => {
+  const { shareData } = await import('../platform/windows.mjs');
+  const [from, to] = [path.join(temp, 'win'), path.join(temp, 'win-to')];
+  for (const dir of [path.join(from, 'sub'), to]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(from, 'a.txt'), 'one');
+  assert.deepEqual(await shareData([[path.join(from, 'a.txt'), path.join(to, 'a.txt')], [path.join(from, 'sub'), path.join(to, 'sub'), true], [path.join(from, 'nope'), path.join(to, 'nope')]]), [1, 2]);
+  assert.equal(fs.statSync(path.join(to, 'a.txt')).ino, fs.statSync(path.join(from, 'a.txt')).ino); // the same data, not a copy
+  // The whole path, with that way of sharing.
+  const { platform } = await import('../platform/index.mjs');
+  const name = 'wins-ab23';
+  fs.mkdirSync(path.join(stagingPath(name), '.git'), { recursive: true });
+  fs.writeFileSync(path.join(from, 'sub/b.txt'), 'two');
+  const gave = await giveIn(name, { repoPath: '/elsewhere' }, from, { ...platform, canShareData: () => true, shareData });
+  assert.equal(gave.count, 2);
+  assert.equal(fs.readFileSync(path.join(stagingPath(name), '.given/win/sub/b.txt'), 'utf8'), 'two');
+  const copied = await giveIn(name, { repoPath: '/elsewhere' }, from, { ...platform, canShareData: () => false });
+  assert.equal(copied.count, 2);
+});
+
+test('what Claude does in the sandbox comes out as clean text', () => {
+  const out = [];
+  const read = reader('/w/shop', (...events) => out.push(...events));
+  const stream = (event) => read({ type: 'stream_event', event });
+  stream({ type: 'message_start' });
+  stream({ type: 'content_block_start', content_block: { type: 'text' } });
+  stream({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'hi\u001b[2J' } });
+  read({ type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }, { type: 'tool_use', id: 't1', name: 'Read', input: { file_path: '/w/shop/src/a.js' } }] } });
+  stream({ type: 'message_stop' });
+  read({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: 'x'.repeat(9000) }] }] } });
+  read({ type: 'assistant', parent_tool_use_id: 't2', message: { content: [{ type: 'text', text: 'from a helper' }] } });
+  for (const odd of [null, 'x', {}, { type: 'user', message: null }, { type: 'assistant' }, { type: 'stream_event' }]) read(odd);
+  read({ type: 'result', is_error: false });
+  assert.deepEqual(out.map((e) => [e.is, e.text?.length, e.about]), [['block', undefined, undefined], ['text', 6, undefined], ['step', undefined, 'src/a.js'], ['stop', undefined, undefined], ['done', 6000, undefined], ['end', undefined, undefined]]);
+  assert.equal(out[1].text, 'hi?[2J');
+  assert.deepEqual(stepOf('Bash', { command: 'npm test\nrm x' }, '/w'), ['run', 'npm test']);
+  assert.deepEqual(stepOf('SomethingNew', null, '/w'), ['step', 'SomethingNew']);
+});
+
+test('a chat shows its own sandbox, whatever else the project has', async () => {
+  const [one, two] = ['chat-aa23', 'chat-bb23'];
+  const root = '/code/chats';
+  for (const [name, openedAt] of [[one, '2026-01-01T00:00:00Z'], [two, '2026-01-02T00:00:00Z']]) saveSandbox(name, { status: 'ready', repoPath: root, profile: 'strict', openedAt, createdAt: openedAt });
+  updateState((s) => (s.chats = { mine: one }));
+  const list = [one, two].map((name) => ({ name, status: 'stopped' }));
+  assert.equal((await snapshot([root], list, {}, 'mine')).current.name, one);
+  assert.equal((await snapshot([root], list, {}, 'other')).current.name, two);
+  [one, two].forEach(forgetSandbox);
+});

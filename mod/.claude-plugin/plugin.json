@@ -1,0 +1,6 @@
+{
+  "name": "sandbox",
+  "version": "0.1.0",
+  "description": "A live panel beside the chat: what your sandbox can reach, and what Claude asks for.",
+  "types": "./types/index.d.ts"
+}

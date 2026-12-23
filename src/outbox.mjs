@@ -1,0 +1,247 @@
+// How work leaves a sandbox: look at it, push it to its own branch, open a pull request. All of it runs on the person's
+// computer, so no GitHub login ever enters the VM. Everything that comes from the sandbox is untrusted: it is shown and
+// pushed, but never checked out, built or run here. The exact commits that were shown are the ones that are pushed.
+import * as sbx from './sbx.mjs';
+import { run } from './proc.mjs';
+import { getTools, tool } from './config.mjs';
+import { branchProblem, git, gitList, gitOk, gitText, serverPage, stripCredentials } from './git.mjs';
+import { loadState, updateState } from './state.mjs';
+import { loose, projectsOf, saveProject } from './projects.mjs';
+import { unsentWork } from './work.mjs';
+import { canHideCode, looksSecret, riskOf } from './risky.mjs';
+import { clean, cleanBlock, plural } from './text.mjs';
+import { platform } from '../platform/index.mjs';
+
+export const DIFF = ['--no-ext-diff', '--no-textconv', '--no-color', '--ignore-submodules=none', '--no-renames'];
+const SHOWN = { file: 20000, all: 60000 }; // signs of the changes themselves, for the panel
+const ALONE = process.stdin.isTTY ? {} : { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }; // nobody could type a password
+const quote = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
+
+const refsOf = (name) => `refs/remotes/sandbox-${name}/`;
+const fetchWork = (name, project) =>
+  git(project.stagingPath, [
+    '-c', 'transfer.fsckObjects=true', 'fetch', '--quiet', '--prune', '--no-tags', '--no-recurse-submodules',
+    '--upload-pack', `${quote(tool('sbx'))} exec --no-progress -i ${name} git-upload-pack`, project.vmPath, `+refs/heads/*:${refsOf(name)}*`,
+  ], { timeout: 300000 });
+
+// The branches with new commits that were not sent yet. One that is part of another is left out.
+async function newWork(name, project) {
+  const cwd = project.stagingPath;
+  const refs = (await gitText(cwd, ['for-each-ref', '--format=%(refname) %(objectname)', refsOf(name)])).split('\n').filter(Boolean).map((l) => l.split(' '));
+  const all = refs
+    .filter(([ref, tip]) => ref !== `${refsOf(name)}HEAD` && tip !== project.baseCommit)
+    .map(([ref, tip]) => ({ name: ref.slice(refsOf(name).length), tip }))
+    // Of two names for the same commit, the one that Claude chose says more.
+    .sort((a, b) => (a.name === project.branch) - (b.name === project.branch));
+  const fresh = [];
+  for (const one of all.filter((b) => !project.sentCommits?.includes(b.tip))) {
+    let isPart = fresh.some((other) => other.tip === one.tip);
+    for (const other of all) if (!isPart && other.tip !== one.tip) isPart = await gitOk(cwd, ['merge-base', '--is-ancestor', one.tip, other.tip]);
+    if (!isPart) fresh.push(one);
+  }
+  return { fresh, hasSent: all.length > 0 };
+}
+
+// The project may have been connected to a server after the sandbox was made.
+async function originOf(name, project) {
+  if (project.origin) return project.origin;
+  const url = await gitText(project.repoPath, ['remote', 'get-url', 'origin'], { allowFail: true }).catch(() => '');
+  if (!url) return null;
+  const origin = stripCredentials(url);
+  await git(project.stagingPath, ['remote', 'add', 'origin', origin], { allowFail: true });
+  saveProject(name, project.as, { origin });
+  return origin;
+}
+
+// Where the work of a project goes: a branch on its server and a pull request from there. Without a server, a branch in the
+// project on this computer.
+async function goalOf(name, project) {
+  const origin = await originOf(name, project);
+  if (!origin) return { kind: 'project', where: project.repoPath };
+  const asked = await git(project.stagingPath, ['ls-remote', '--symref', 'origin', 'HEAD', `refs/heads/${project.baseBranch}`], { timeout: 60000, env: ALONE, allowFail: true });
+  if (asked.code !== 0) return { kind: 'server', where: origin, problem: `The server does not answer, or does not let you in: ${clean(asked.stderr.trim().split('\n')[0]).slice(0, 200)}` };
+  const main = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(asked.stdout)?.[1] ?? null;
+  // A branch that is only on this computer can't be what a pull request goes to.
+  const isThere = asked.stdout.split('\n').some((l) => l.endsWith(`\trefs/heads/${project.baseBranch}`));
+  return { kind: 'server', where: origin, main, base: isThere || !main ? project.baseBranch : main };
+}
+
+const hunks = (text) => text.slice(text.search(/^@@ /m)).trimEnd();
+async function lookAt(project, work) {
+  const cwd = project.stagingPath;
+  // Work that was sent before was seen before.
+  let start = project.baseCommit;
+  for (const sent of project.sentCommits || []) if (await gitOk(cwd, ['merge-base', '--is-ancestor', sent, work.tip])) start = sent;
+  const range = `${start}..${work.tip}`;
+  const [commits, numbers, log, raw, patch, body] = await Promise.all([
+    gitList(cwd, ['log', '-z', '--no-show-signature', '--format=%h  %s', range]),
+    gitList(cwd, ['diff', ...DIFF, '--numstat', '-z', range]),
+    // Also look at files that were added and removed again: those commits are pushed too.
+    gitList(cwd, ['log', '-z', '--no-show-signature', '--no-renames', '--format=', '--name-only', range]),
+    gitText(cwd, ['diff', ...DIFF, '--raw', range]),
+    git(cwd, ['diff', ...DIFF, '--patch', range]),
+    gitText(cwd, ['log', '-1', '--no-show-signature', '--format=%b', work.tip]),
+  ]);
+  const touched = [...new Set(log.map((f) => f.replace(/^\n/, '')))].filter(Boolean);
+  const parts = cleanBlock(patch.stdout).split(/^(?=diff --git )/m).filter(Boolean);
+  let room = SHOWN.all;
+  const files = numbers.map((entry, i) => {
+    const [added, removed, ...name] = entry.split('\t');
+    const file = name.join('\t');
+    const isText = added !== '-';
+    const text = isText && parts.length === numbers.length ? hunks(parts[i]) : '';
+    const fits = text.startsWith('@@') && text.length <= SHOWN.file && text.length <= room;
+    if (fits) room -= text.length;
+    return { file: clean(file), added: isText ? Number(added) : null, removed: isText ? Number(removed) : null, canHide: !isText && canHideCode(file), diff: fits ? text : null };
+  });
+  const links = raw.split('\n').filter((l) => /^:\d+ (?:120000|160000) /.test(l)).map((l) => l.split('\t').at(-1));
+  return {
+    start,
+    commits: commits.map(clean),
+    text: commits.length === 1 ? cleanBlock(body) : '',
+    files,
+    checks: [
+      ...touched.filter(looksSecret).map((f) => ({ file: clean(f), why: 'may hold secrets' })),
+      ...touched.filter(riskOf).map((f) => ({ file: clean(f), why: riskOf(f) })),
+      ...links.map((f) => ({ file: clean(f), why: 'is a link or submodule that points somewhere else' })),
+      ...files.filter((f) => f.canHide).map(({ file }) => ({ file, why: 'is not text, so its changes can not be shown' })),
+    ],
+  };
+}
+
+// What Claude wrote about its work with "ask-to-send": a title, the whole change, and what changed in each project.
+const PULL = 'cd "$HOME/.sandbox-pull-request" 2>/dev/null || exit 0; head -c 500 title; printf "\\0"; head -c 12000 text; printf "\\0"; head -c 8000 projects 2>/dev/null; true';
+async function claudesText(name) {
+  const [title = '', text = '', projects = ''] = (await sbx.script(name, PULL, [], { allowFail: true })).stdout.split('\0');
+  return { title: clean(title.trim().replace(/\s+/g, ' ')).slice(0, 120), text: cleanBlock(text).trim().slice(0, 6000), about: new Map(projects.split('\n').filter((l) => l.includes(':')).map((l) => [loose(l.slice(0, l.indexOf(':'))), clean(l.slice(l.indexOf(':') + 1).trim()).slice(0, 400)])) };
+}
+// "@name" would send a message to someone, so it gets an invisible sign in it.
+const calm = (text) => text.replace(/@(?=\w)/g, '@\u200b');
+
+// Everything new in a sandbox, one item for each branch, and what is not committed. "branch" is a name that the person chose.
+export async function review(name, box, { branch } = {}) {
+  updateState((s) => (s.sandboxes[name].reviewedAt = new Date().toISOString()));
+  const pending = await unsentWork(name, box); // also starts the sandbox if it was stopped
+  const said = await claudesText(name);
+  let hasSent = false;
+  const items = (await Promise.all(projectsOf(box).map(async (project) => {
+    await fetchWork(name, project);
+    const work = await newWork(name, project);
+    hasSent ||= work.hasSent;
+    if (!work.fresh.length) return [];
+    const goal = await goalOf(name, project);
+    return Promise.all(work.fresh.map(async (one) => {
+      // The sandbox chose this name. With "claude/" in front it can't be a branch that others use, such as "staging".
+      const target = branch || (one.name.startsWith('claude/') ? one.name : `claude/${one.name}`);
+      const why = await branchProblem(target, goal.main ?? null);
+      const isRewritten = !(await gitOk(project.stagingPath, ['merge-base', '--is-ancestor', project.baseCommit, one.tip]));
+      const seen = isRewritten ? { commits: [], text: '', files: [], checks: [] } : await lookAt(project, one);
+      const first = seen.commits.at(-1)?.replace(/^\S+\s+/, '');
+      const list = seen.commits.length > 1 ? seen.commits.toReversed().slice(0, 40).map((c) => `- ${c.replace(/^\S+\s+/, '')}`).join('\n') : '';
+      return {
+        ...seen,
+        id: `${project.as}:${one.name}`,
+        as: project.as,
+        project: clean(project.repoName),
+        from: clean(one.name),
+        branch: clean(target),
+        target,
+        tip: one.tip,
+        goal: { kind: goal.kind, where: clean(goal.where), base: goal.base ? clean(goal.base) : null },
+        isUpdate: Boolean([...(project.sentBranches || []), project.sentBranch].includes(target)),
+        baseToo: goal.kind === 'server' && !project.basePushed,
+        title: calm(said.title || (first || 'Work from a sandbox').slice(0, 120)),
+        text: calm(said.text || seen.text),
+        about: calm([project.repoName, project.as, project.vmPath.split('/').at(-1)].map((one) => said.about.get(loose(one))).find(Boolean) ?? ''),
+        list,
+        problem: goal.problem
+          ? { what: goal.problem, next: `Try it in a terminal, where you can sign in: sandbox send ${name}` }
+          : isRewritten
+            ? { what: 'This branch does not build on your original commit: its history was rewritten in the sandbox.', next: `Ask Claude to put the work in new commits on top of ${project.baseCommit.slice(0, 9)}.` }
+            : why
+              ? { what: `"${clean(target)}" can't be used: ${why}`, next: `Choose another name: sandbox send ${name} --branch my-feature` }
+              : null,
+      };
+    }));
+  }))).flat();
+  const left = pending.projects.filter((p) => p.dirty || p.stash).map((p) => `${clean(p.repoName)}: ${[p.dirty && plural(p.dirty, 'uncommitted file'), p.stash && plural(p.stash, 'stash', 'stashes')].filter(Boolean).join(' and ')}`);
+  // What the pull request says: its own change first, and then the whole change that it is a part of.
+  const body = ({ about, text, list }) => (items.length > 1 && about ? [about, text && `**The whole change, in ${items.length} projects**\n\n${text}`] : [text || about || list]).filter(Boolean).join('\n\n');
+  updateState((s) => (s.sandboxes[name].review = items.map((item) => ({ as: item.as, target: item.target, tip: item.tip, goal: item.goal, title: item.title, text: body(item), canSend: !item.problem }))));
+  return { items, left, hasSent };
+}
+
+async function pushOne(name, box, item) {
+  const project = projectsOf(box).find((p) => p.as === item.as);
+  if (item.goal.kind === 'project') {
+    // Only a new branch in the project. No file there changes, and nothing is switched.
+    const out = `refs/sandbox/out/${item.target}`;
+    await git(project.stagingPath, ['update-ref', out, item.tip]);
+    return git(project.repoPath, ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0', 'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', project.stagingPath, `${out}:refs/heads/${item.target}`], { allowFail: true, timeout: 300000 });
+  }
+  return git(project.stagingPath, ['push', '--no-verify', '--no-follow-tags', '--recurse-submodules=no', 'origin', `${item.tip}:refs/heads/${item.target}`], { allowFail: true, timeout: 600000, env: ALONE });
+}
+
+function whyRefused(name, item, stderr) {
+  const text = cleanBlock(stderr).trim();
+  const next = /shallow update not allowed/.test(text)
+    ? 'Push your own latest commit first, then try again.'
+    : /non-fast-forward|fetch first|rejected|checked out/.test(text)
+      ? `That branch already has other work. Use a new name: sandbox send ${name} --branch ${item.target}-2`
+      : `Check that you can push to this project from this computer. In a terminal, you can also sign in: sandbox send ${name}`;
+  return { what: text.split('\n').slice(-6).join('\n') || 'No reason was given.', next };
+}
+
+const SIGN = 'Made by Claude Code in a sandbox. Please review before running or merging.';
+const signedIn = new Map();
+const canUseGh = (host) => {
+  const gh = getTools().gh;
+  if (!signedIn.has(host)) signedIn.set(host, gh ? run(gh, ['auth', 'status', '--hostname', host], { allowFail: true }).then((r) => r.code === 0) : Promise.resolve(false));
+  return signedIn.get(host);
+};
+// A draft pull request with the "gh" program, if the person signed in to it. If not, the page to make one, filled in.
+async function openPull(box, item) {
+  const page = serverPage(projectsOf(box).find((p) => p.as === item.as).origin);
+  if (!page) return {};
+  const text = [item.text, SIGN].filter(Boolean).join('\n\n');
+  const url = page.newPull(item.goal.base, item.target, item.title, text.slice(0, 1500));
+  if (page.kind !== 'github' || !(await canUseGh(page.host))) return { url, canSignIn: page.kind === 'github' };
+  const gh = getTools().gh;
+  const repo = page.host === 'github.com' ? page.slug : `${page.host}/${page.slug}`;
+  const cwd = box.stagingPath;
+  const made = await run(gh, ['pr', 'create', '--draft', '--repo', repo, '--head', item.target, '--base', item.goal.base, '--title', item.title, '--body', text], { allowFail: true, cwd });
+  // It says so if there is one already, with its address.
+  const link = /https:\/\/\S+\/pull\/\d+/.exec(`${made.stdout}\n${made.stderr}`)?.[0];
+  return link ? { url: link, isMade: true, isNew: made.code === 0, repo, text } : { url, ghProblem: clean(made.stderr.trim()).slice(0, 300) };
+}
+
+// Sends what was reviewed, and nothing else: "tips" are the commits that the person saw.
+export async function deliver(name, tips) {
+  const box = loadState().sandboxes[name];
+  const chosen = (box.review || []).filter((item) => tips.includes(item.tip) && item.canSend);
+  const results = await Promise.all(chosen.map(async (item) => {
+    const project = projectsOf(box).find((p) => p.as === item.as);
+    const shown = { project: clean(project.repoName), branch: clean(item.target), kind: item.goal.kind };
+    const pushed = await pushOne(name, box, item);
+    if (pushed.code !== 0) return { ...shown, problem: whyRefused(name, item, pushed.stderr) };
+    updateState((s) => {
+      const p = item.as ? s.sandboxes[name].projects.find((one) => one.as === item.as) : s.sandboxes[name];
+      p.sentCommits = [...new Set([...(p.sentCommits || []), item.tip])];
+      p.sentBranches = [...new Set([...(p.sentBranches || []), item.target])];
+      p.sentBranch = item.target;
+    });
+    return { ...shown, ...(item.goal.kind === 'server' ? await openPull(box, item) : {}) };
+  }));
+  // Pull requests that belong together say so.
+  const made = results.filter((r) => r.isMade);
+  if (made.length > 1) {
+    await Promise.all(made.filter((r) => r.isNew).map((r) => {
+      const others = made.filter((o) => o !== r).map((o) => `- ${o.url}`).join('\n');
+      return run(getTools().gh, ['pr', 'edit', r.url, '--body', `${r.text}\n\nGoes together with:\n${others}`], { allowFail: true, cwd: box.stagingPath });
+    }));
+  }
+  if (results.some((r) => !r.problem)) await sbx.script(name, 'rm -rf "$HOME/.sandbox-pull-request"', [], { allowFail: true });
+  return results.map(({ repo, text, ...result }) => result);
+}
+
+export const openPages = (urls) => Promise.all(urls.map((url) => platform.openPage(url).catch(() => {})));

@@ -1,0 +1,361 @@
+// What one sandbox can reach: see it, open a website, close it again, let it read a file.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ui } from '../ui.mjs';
+import * as sbx from '../sbx.mjs';
+import { chooseSandbox, readyBox, runningNames } from '../pick.mjs';
+import { settle, updateState } from '../state.mjs';
+import { answersFor, saveAnswers } from '../ask.mjs';
+import { askedPath, canTakeBack, describe, giveIn, kindOf, lookUp, nameOf, takeBack } from '../files.mjs';
+import { addProject, describeProject, dropProject, findProject, isGitProject, projectsOf } from '../projects.mjs';
+import { closeApp, describeApp, openApp, portsIn } from '../apps.mjs';
+import { unsentWork } from '../work.mjs';
+import { platform } from '../../platform/index.mjs';
+import { CONNECTORS, getProfile, parseHost } from '../profiles.mjs';
+import { table } from '../table.mjs';
+import { clean, plural } from '../text.mjs';
+import { tilde } from '../self.mjs';
+import { Cancelled, UserError } from '../errors.mjs';
+
+// Claude Code tries these by itself, and works without them. The last one is its own usage log. Seen 2026-12-22.
+const OWN_CALLS = new Set(['raw.githubusercontent.com', 'api.github.com', 'http-intake.logs.us5.datadoghq.com']);
+const DOWNLOADS = 'downloads only';
+
+// Skips internal names and IP addresses, which nobody can or should open.
+const isWebsite = (host) => {
+  try {
+    return parseHost(host) === host;
+  } catch {
+    return false;
+  }
+};
+
+const isPartOfProfile = (box, host) => getProfile(box.profile).downloadOnly.some((d) => d.host === host);
+
+// Tells a waiting "ask-for-website" in the sandbox what the person decided. A stopped sandbox gets the
+// answers when it is opened again.
+async function answer(name) {
+  if (!(await runningNames()).has(name)) return;
+  const box = readyBox(name);
+  await saveAnswers(name, answersFor(box, getProfile(box.profile))).catch(() => ui.warn('Claude was not told. Go back to the chat and type: Try again'));
+}
+
+export async function reach(name) {
+  const box = readyBox(name);
+  const refused = box.refused || [];
+  // Leave out what is closed on purpose, and what has been opened since.
+  const settled = new Set([...getProfile(box.profile).deny, ...(box.sites || [])].map((d) => d.host).concat(refused));
+  // The log can hold one website several times, for example once for each port.
+  // Nobody waits any more for what was asked before the sandbox was last opened.
+  const opened = Date.parse(box.openedAt) || 0;
+  const tries = new Map();
+  const asks = new Map();
+  const shownAt = new Map();
+  for (const b of await sbx.blockedHosts(name).catch(() => [])) {
+    const host = clean(b.host).replace(/:\d+$/, '');
+    const asked = askedPath(host);
+    if (asked) {
+      // Asked once more after the answer: the person changed their mind, or the file is another one now.
+      const kind = kindOf(asked);
+      const answered = [...(box.files || []), ...(box.projects || []), ...(box.apps || []), ...(box.keptFiles || []), ...(box.settled || [])].filter((f) => f.asked === asked).map((f) => Date.parse(f.at));
+      // Claude waits for a file or a project, and for nothing else. An app or finished work is still there later.
+      const since = kind === 'send' ? Date.parse(box.reviewedAt) || 0 : kind === 'app' ? Date.now() - 12 * 3600000 : opened;
+      if (kind === 'app' && box.apps?.some((a) => a.asked === asked)) shownAt.set(asked, b.last); // it is open already
+      else if (Date.parse(b.last) > Math.max(since, ...answered)) asks.set(asked, b.last);
+      continue;
+    }
+    if (settled.has(host) || !isWebsite(host) || Date.parse(b.last) < opened) continue;
+    const { count = 0, first = b.first } = tries.get(host) || {};
+    tries.set(host, { count: count + b.count, first: first < b.first ? first : b.first });
+  }
+  // The oldest first, so that a new request never moves the ones a person is about to answer.
+  const blocked = [...tries].map(([host, t]) => ({ host, ...t })).sort((a, b) => Date.parse(a.first) - Date.parse(b.first));
+  const describeAsk = { file: describe, project: (asked) => describeProject(asked.slice(8), box), app: describeApp };
+  const wantsToSend = asks.get('send:') ?? null;
+  asks.delete('send:');
+  const askedFiles = [...asks].sort((a, b) => Date.parse(a[1]) - Date.parse(b[1])).slice(0, 20).map(async ([asked, at]) => ({ asked, at, kind: kindOf(asked), ...(await describeAsk[kindOf(asked)](asked, box)) }));
+  return {
+    name,
+    profile: box.profile,
+    projects: projectsOf(box).map((p) => ({ as: p.as, name: clean(p.repoName), from: clean(tilde(p.repoPath)), branch: clean(p.baseBranch), hasServer: Boolean(p.origin) })),
+    apps: (box.apps || []).map(({ asked, at }) => ({ asked, since: `${at} ${shownAt.get(asked) ?? ''}`, ports: portsIn(asked) })),
+    wantsToSend,
+    open: (box.sites || []).map((s) => ({ ...s, canClose: !isPartOfProfile(box, s.host) })),
+    closedOnPurpose: CONNECTORS.map((c) => c.label),
+    refused,
+    blocked: blocked.filter((b) => !OWN_CALLS.has(b.host)),
+    askedFiles: await Promise.all(askedFiles),
+    files: (box.files || []).map((f) => ({ shown: nameOf(f.from), as: f.as, at: f.at, canClose: canTakeBack(f) })),
+    triedByClaudeCode: blocked.filter((b) => OWN_CALLS.has(b.host)).map((b) => b.host),
+  };
+}
+
+// What Claude asks for, in the words of a person.
+export const ASKED = { file: 'to read', project: 'to work in a copy', app: 'to show you' };
+
+function show(r) {
+  const rows = [
+    ...r.blocked.map((b) => ['Waiting', b.host, `closed, tried ${plural(b.count, 'time')}`]),
+    ...r.askedFiles.map((f) => ['Waiting', f.shown, `${ASKED[f.kind]}. ${f.about}${f.warning ? `. ${f.warning}` : ''}`]),
+    ['Open', 'Claude', 'always, or it could not answer'],
+    ...r.projects.map((p) => ['Open', p.name, `its own copy, from ${p.branch}`]),
+    ...r.apps.map((a) => ['Open', `localhost:${a.ports[0]}`, 'an app in your browser']),
+    ...r.open.map((s) => ['Open', s.host, s.access === 'full' ? 'downloads and uploads' : DOWNLOADS]),
+    ...r.files.map((f) => ['Open', f.shown, 'can read, not change']),
+    ...r.closedOnPurpose.map((label) => ['Closed', label, 'on purpose']),
+    ...r.refused.map((host) => ['Closed', host, 'you said no']),
+    ['Closed', 'Every other website', ''],
+  ];
+  const pad = Math.min(44, Math.max(...rows.map(([, what]) => what.length))) + 2;
+  ui.heading(`What ${r.name} can reach`);
+  for (const [state, what, how] of rows) ui.line(`  ${ui.style(state === 'Open' ? 'green' : 'yellow', state.padEnd(9))}${`${what.padEnd(pad)}${how}`.trimEnd()}`);
+  if (r.triedByClaudeCode.length) {
+    ui.line();
+    ui.para(`Claude Code also tried ${r.triedByClaudeCode.join(', ')} by itself. It works without.`, '  ');
+  }
+}
+
+export async function openSite(name, input, { upload = false } = {}) {
+  const box = readyBox(name);
+  const host = parseHost(input);
+  const access = upload ? 'full' : 'read';
+
+  const closed = getProfile(box.profile).deny.find((d) => d.host === host);
+  if (closed) {
+    throw new UserError(`${host} is closed on purpose in this sandbox. ${closed.why}`, {
+      next: box.profile === 'strict' && !closed.label ? 'If you need packages, make a sandbox with: sandbox terminal --new --profile web' : [],
+    });
+  }
+  if (upload && isPartOfProfile(box, host)) throw new UserError(`Uploads to ${host} are blocked on purpose. Downloads already work.`);
+  if (box.sites?.some((s) => s.host === host && (s.access === access || s.access === 'full'))) {
+    ui.ok(`${host} was already open for ${name}.`);
+    return;
+  }
+  if (/(?:^|\.)(?:github\.com|githubusercontent\.com|gitlab\.com|bitbucket\.org)$/.test(host)) {
+    ui.warn('The sandbox does not need this to send work: "sandbox send" does that from your computer.');
+  }
+  if (upload) ui.warn(`With --upload, anything Claude can read in the sandbox could be sent to ${host}.`);
+  if (!box.isNetworkClosed) await sbx.closeOwnNetwork(name);
+  await sbx.allowHost(name, host, access);
+  updateState((s) => {
+    s.sandboxes[name].isNetworkClosed = true;
+    const sites = s.sandboxes[name].sites || [];
+    s.sandboxes[name].sites = [...sites.filter((x) => x.host !== host), { host, access }];
+    s.sandboxes[name].refused = (s.sandboxes[name].refused || []).filter((x) => x !== host);
+  });
+  await answer(name);
+  ui.ok(`${name} can now ${upload ? 'download from and upload to' : 'download from'} ${host}. Other sandboxes are not affected.`);
+}
+
+export async function closeSite(name, input) {
+  const box = readyBox(name);
+  const host = parseHost(input);
+  if (isPartOfProfile(box, host)) {
+    throw new UserError(`${host} comes with every ${getProfile(box.profile).title.toLowerCase()} sandbox and can't be closed on its own.`, { next: 'For a sandbox without it: sandbox terminal --new' });
+  }
+  const wasOpen = box.sites?.some((s) => s.host === host);
+  if (wasOpen) await sbx.closeHost(name, host);
+  updateState((s) => {
+    const b = s.sandboxes[name];
+    b.sites = (b.sites || []).filter((x) => x.host !== host);
+    b.refused = [...new Set([...(b.refused || []), host])].slice(-200);
+  });
+  await answer(name);
+  ui.ok(wasOpen ? `${host} is closed again for ${name}.` : `${host} stays closed for ${name}.`);
+}
+
+// Says yes to what Claude asked for: a project to work in, an app to look at, or a file to read.
+async function giveAsked(name, asked) {
+  const box = readyBox(name);
+  const kind = kindOf(asked);
+  if (kind === 'app') return ui.ok(`The app is open in your browser: ${await openApp(name, asked)}`);
+  if (kind === 'file') return giveFiles(name, lookUp(asked, box), asked);
+  const folder = findProject(asked.slice(8), box);
+  if (!folder) throw new UserError('There is no such project here.');
+  return giveProject(name, folder, asked);
+}
+
+// Puts a copy of one more project in a sandbox.
+export async function giveProject(name, folder, asked = null) {
+  const { repo, as, vmPath, isNew } = await addProject(name, folder, asked);
+  updateState((s) => {
+    const b = s.sandboxes[name];
+    b.keptFiles = (b.keptFiles || []).filter((k) => k.asked !== asked);
+    // It was there already, under another name: only the answer is new.
+    if (asked && !isNew) Object.assign(as ? b.projects.find((p) => p.as === as) : b, { asked, at: new Date().toISOString() });
+  });
+  await answer(name);
+  if (repo.uncommitted) ui.note(`${plural(repo.uncommitted, 'file')} that you did not commit stayed out.`);
+  ui.ok(isNew ? `Claude has its own copy of ${clean(repo.repoName)} now. Your project does not change.` : `${clean(repo.repoName)} is in this sandbox already.`);
+  return vmPath;
+}
+
+export async function takeProjectBack(name, as) {
+  const box = readyBox(name);
+  const project = (box.projects || []).find((p) => p.as === as);
+  if (!project) throw new UserError(`${name} has no such project to take out.`);
+  const work = (await unsentWork(name, box)).projects.find((p) => p.as === as);
+  if (work.ahead || work.dirty || work.stash) throw new UserError(`${clean(project.repoName)} has work in the sandbox that you did not send, so it stays.`, { next: 'Send it first, or ask Claude to throw it away.' });
+  await dropProject(name, as);
+  await answer(name);
+  ui.ok(`${clean(project.repoName)} is out of the sandbox. Your own project did not change.`);
+}
+
+// Lets a sandbox read a file or folder of the person. "answer" is the path that Claude asked for, if it did.
+export async function giveFiles(name, input, asked) {
+  const box = readyBox(name);
+  const gave = await giveIn(name, box, input);
+  updateState((s) => {
+    const b = s.sandboxes[name];
+    b.files = [...(b.files || []).filter((f) => f.from !== gave.from && (!asked || f.asked !== asked)), { asked: asked || null, from: gave.from, as: gave.as, to: gave.to, at: new Date().toISOString() }].slice(-200);
+    if (asked) b.keptFiles = (b.keptFiles || []).filter((k) => k.asked !== asked);
+  });
+  await answer(name);
+  for (const { why, files } of gave.left) ui.note(`Left out, because they ${why}: ${files.slice(0, 5).join(', ')}${files.length > 5 ? ` and ${files.length - 5} more` : ''}`);
+  ui.ok(`Claude can read ${gave.shown} now (${plural(gave.count, 'file')}, ${gave.size}). It can't change your files.`);
+}
+
+// Claude can't read it any more. What it already read, it knows.
+export async function takeFilesBack(name, as) {
+  const given = readyBox(name).files?.find((f) => f.as === as);
+  if (!given || !canTakeBack(given)) throw new UserError(`${name} has nothing like that to take back.`, { next: `See what it can read: sandbox permissions ${name}` });
+  takeBack(name, given.as);
+  updateState((s) => {
+    s.sandboxes[name].files = s.sandboxes[name].files.filter((f) => f.as !== as);
+    settle(s.sandboxes[name], given.asked);
+  });
+  await answer(name);
+  ui.ok(`Claude can't read ${nameOf(given.from)} any more.`);
+}
+
+export async function keepFile(name, asked) {
+  const box = readyBox(name);
+  const kind = kindOf(asked);
+  const place = kind === 'project' ? findProject(asked.slice(8), box) : kind === 'file' ? lookUp(asked, box) : '';
+  const isGone = kind !== 'app' && !(place && fs.existsSync(place));
+  const isPlain = kind === 'project' && !isGone && !(await isGitProject(place));
+  updateState((s) => {
+    const b = s.sandboxes[name];
+    b.keptFiles = [...(b.keptFiles || []).filter((k) => k.asked !== asked), { asked, at: new Date().toISOString(), isGone, ...(isPlain ? { isPlain } : {}) }].slice(-200);
+  });
+  await answer(name);
+  ui.ok(kind === 'app' ? 'It stays closed.' : isGone || isPlain ? 'Claude knows now that it is not there.' : 'Claude does not get it, and goes on without it.');
+}
+
+// A path as people type it, or as a terminal writes it when a file is dragged in.
+export function typedPath(typed) {
+  const text = typed.trim();
+  const bare = /^(['"]).*\1$/.test(text) ? text.slice(1, -1) : process.platform === 'win32' ? text : text.replace(/\\(.)/g, '$1');
+  return path.resolve(bare === '~' || bare.startsWith('~/') ? path.join(os.homedir(), bare.slice(1)) : bare);
+}
+
+async function pickOne(kind) {
+  const picked = await platform[kind === 'folder' ? 'pickFolder' : 'pickFile']('Claude in the sandbox can read everything in what you choose. It cannot change it.', null);
+  if (!picked) throw new Cancelled('Nothing was chosen, so nothing was given.');
+  return picked;
+}
+
+export async function give(args, options) {
+  const name = await chooseSandbox(args[0], 'Give a file to which sandbox?');
+  const asked = options.answer;
+  if (options.project) {
+    if (options.back) return takeProjectBack(name, options.back);
+    return void (await giveProject(name, args[1] ? path.resolve(args[1]) : await pickOne('folder')));
+  }
+  if (options.back) {
+    if (kindOf(options.back) !== 'app') return takeFilesBack(name, options.back);
+    await closeApp(name, options.back);
+    return ui.ok('The app is closed for your browser.');
+  }
+  if (options.no) {
+    if (!asked) throw new UserError('Say which request you mean, with --answer.', { code: 2 });
+    return keepFile(name, asked);
+  }
+  if (asked && !args[1] && !options.pick) return giveAsked(name, asked);
+  await giveFiles(name, args[1] ? path.resolve(args[1]) : await pickOne(options.pick), asked);
+}
+
+// Shows the list, takes one choice, and shows the new list, until the person presses Enter.
+export async function changePermissions(name, back = 'finish') {
+  for (;;) {
+    const r = await reach(name);
+    const asked = r.blocked.slice(0, 6);
+    show(r);
+    const work = await ui.choose(
+      'What would you like to change?',
+      [
+        ...asked.map((b) => ({ label: `Open ${b.host} for downloads`, value: () => openSite(name, b.host) })),
+        ...(asked.length
+          ? [{
+              label: asked.length === 1 ? `Keep ${asked[0].host} closed` : `Keep all ${asked.length} closed`,
+              value: async () => {
+                for (const b of asked) await closeSite(name, b.host);
+              },
+            }]
+          : []),
+        ...r.askedFiles.slice(0, 4).flatMap((f) => [
+          ...(f.canGive ? [{ label: f.kind === 'project' ? `Give Claude a copy of ${f.shown}` : f.kind === 'app' ? `Open ${f.shown} in your browser` : `Let Claude read ${f.shown}`, value: () => giveAsked(name, f.asked) }] : []),
+          { label: f.kind === 'app' ? `Keep ${f.shown} closed` : `Keep ${f.shown} to yourself`, value: () => keepFile(name, f.asked) },
+        ]),
+        {
+          label: 'Open another website',
+          value: async () => {
+            const typed = await ui.ask('Website name, for example pypi.org: ');
+            if (typed) await openSite(name, typed);
+          },
+        },
+        {
+          label: 'Let Claude read a file or folder',
+          value: async () => {
+            const typed = await ui.ask('Its path (you can drag it into this window): ');
+            if (typed) await giveFiles(name, typedPath(typed));
+          },
+        },
+        {
+          label: 'Give Claude a copy of another project',
+          value: async () => {
+            const typed = await ui.ask('Its folder (you can drag it into this window): ');
+            if (typed) await giveProject(name, typedPath(typed));
+          },
+        },
+        ...r.projects.filter((p) => p.as).map((p) => ({ label: `Take out ${p.name}`, value: () => takeProjectBack(name, p.as) })),
+        ...r.files.filter((f) => f.canClose).slice(-6).map((f) => ({ label: `Take back ${f.shown}`, value: () => takeFilesBack(name, f.as) })),
+        ...r.open.filter((s) => s.canClose).map((s) => ({ label: `Close ${s.host}`, value: () => closeSite(name, s.host) })),
+        ...r.refused.slice(-6).map((host) => ({ label: `Open ${host} after all`, value: () => openSite(name, host) })),
+      ],
+      { back },
+    );
+    if (!work) return;
+    try {
+      await work();
+    } catch (error) {
+      if (!(error instanceof UserError) || error instanceof Cancelled) throw error;
+      ui.problem(error);
+    }
+  }
+}
+
+export async function permissions(args, options) {
+  const name = await chooseSandbox(args[0], 'Permissions for which sandbox?');
+  if (options.json) {
+    const r = await reach(name);
+    return ui.write(`${JSON.stringify({ ...r, markdown: table(r) }, null, 2)}\n`);
+  }
+  if (!ui.interactive) return show(await reach(name));
+  await changePermissions(name);
+}
+
+export async function allow(args, options) {
+  if (args.length < 2) {
+    if (ui.interactive && !options.upload) return permissions(args, {});
+    throw new UserError('Name the sandbox and one website.', { next: 'Example: sandbox allow my-app-k3fz pypi.org', code: 2 });
+  }
+  await openSite(await chooseSandbox(args[0]), args[1], options);
+  if (!options.upload) ui.note('If it still fails, the site may need uploads (for example Git over https). Add --upload only if you trust the site with your code.');
+}
+
+export async function block(args) {
+  if (args.length !== 2) throw new UserError('Name the sandbox and one website.', { next: 'Example: sandbox block my-app-k3fz pypi.org', code: 2 });
+  await closeSite(await chooseSandbox(args[0]), args[1]);
+}

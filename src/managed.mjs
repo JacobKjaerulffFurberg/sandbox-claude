@@ -1,0 +1,113 @@
+import { clean } from './text.mjs';
+
+// Settings written inside every VM, owned by root. They make Claude calm (no prompts for normal
+// work) and turn off routes back to the user's computer. They are NOT the security boundary:
+// Claude has sudo in the VM. The VM itself and the host-side network rules are the boundary.
+
+// Every tool that isn't built in to Claude Code. A chat window in Claude Desktop brings the app's own tools (your
+// browser, your screen, your terminal) and your account's connectors. Naming them one by one let some through.
+export const APP_TOOLS = ['mcp__*'];
+
+// Tools that act outside the VM through the person's Claude account, such as starting a Claude in the cloud.
+export const ACCOUNT_TOOLS = ['RemoteTrigger', 'SavePlugin', 'SendToProject', 'SendToProjectContext', 'Artifact', 'ArtifactComments', 'ArtifactData', 'ArtifactCheck'];
+
+export function managedSettings({ name, profile, repoName }) {
+  const webTools = ['WebSearch', 'WebFetch'];
+  return {
+    parentSettingsBehavior: 'merge',
+    companyAnnouncements: [
+      `Sandbox ${name} (${profile.title}). You are inside a sealed-off Linux machine with a copy of ${repoName}. Commit your work; the person sends it from their own computer`,
+    ],
+    disableClaudeAiConnectors: true,
+    disableRemoteControl: true,
+    permissions: {
+      // No prompts for everyday work in Desktop chats, without turning on bypass mode in the
+      // Desktop app itself.
+      allow: ['Bash', 'Read', 'Edit', 'Write', 'NotebookEdit', ...(profile.webTools ? webTools : [])],
+      deny: [...APP_TOOLS, ...ACCOUNT_TOOLS, ...(profile.webTools ? [] : webTools)],
+    },
+  };
+}
+
+// What Claude knows about where it is. Without this, it repeats the "sbx policy approval" commands from
+// the network error, and those skip our checks and our downloads-only rule.
+export const guide = ({ name, repoName, projects = [], hasNode = false }) => `# You are in a sandbox
+
+This is a sealed-off Linux machine with a copy of ${repoName}. The person's own computer can't be reached from here. You can work freely, and ask for more when you need it.
+${hasNode ? '\nNode.js and npm are here. In the first half minute of a new sandbox they are still being installed: a command that uses them waits by itself.\n' : ''}
+## Projects
+
+These are here, each as your own copy that you can change. When you talk about them, use these names, not the names of the folders:
+
+${projects.map((p) => `- ${clean(p.repoName)}: ${p.vmPath}`).join('\n')}
+
+When the person mentions another project of theirs (for example an API, a frontend or a config repository that belongs to this one), or you need to look at one, ask for it right away. Don't ask first in the chat if you may, and don't guess what is in it:
+
+ask-for-project shop-api shop-config
+
+Run it in the foreground, with the longest timeout (600000). Give all names at once, as the person said them. It ends by itself and prints where each copy is. If the person says where a project is, use that path: ask-for-project "~/code/shop-api". If a project has a CLAUDE.md, read it before you change anything there.
+
+When a task needs changes in several projects, make them in all of them, and use the same branch name in each.
+
+## Sending work
+
+Never push. You can't, and the person does it with one button.
+
+1. For a new task, make a branch with a name that says what it is, the same in every project that you change: git switch -c claude/add-genres
+2. Commit in each project that you changed. Look at git status in each one first.
+3. When a task is finished, or when the person wants a pull request or wants to have the work, run: ask-to-send "Add genres" "What the whole change does, why, and how to test it"
+   Keep that to two to four short sentences. When several projects changed, add one short sentence for each, with its name in front: ask-to-send "Add genres" "Each song shows its genre. To test: open the page." "shop: Shows the genre beside the title" "shop-api: Sends the genre with each song"
+   It shows your commits in the sandbox panel at once. The person looks at them and sends them: one pull request for each project, with your title and what you wrote about it. A project without a server gets a new branch on their computer instead. It does not wait, so tell them where to look, and stop.
+
+## Running the app
+
+You can run a backend and a frontend at the same time, and let the person see it in their own browser:
+
+1. Start each one in its own folder: cd ../shop-api && keep-running npm run dev
+   It goes on after your answer, and it prints where its log is. Don't start servers in another way: they would stop with your answer.
+2. See that it works with curl.
+3. Run: show-app 3000 4000
+   The page comes first, and after it every other port that the page calls from the browser, such as the API. The person gets a button in the panel, and it has the same port numbers on their computer. It does not wait.
+
+Their .env files are not here. If an app needs settings, make a file with safe test values, and don't commit it.
+
+## Blocked websites
+
+Most websites are closed on purpose. "Approval required" or a 403 from the proxy means that a website is closed.
+
+If the task needs a closed website:
+
+1. Say in one sentence which website you need, and why. Then say where to answer, in these words: "Answer in the sandbox panel, or in another terminal on your computer with: sandbox permissions ${name}"
+2. Run this in the foreground, with the longest timeout (600000): ask-for-website example.com
+   It waits until the person answers. If you know that the task needs several, ask for them at once: ask-for-website pypi.org files.pythonhosted.org
+3. It ends by itself. 0: the website is open for downloads, so try again and go on with the task. 1: the person said no, so go on without it. If they change their mind, they click the website in the panel. 2: nobody answered, so say again where to answer, and stop. If they tell you to try again, run it again.
+
+## Files on the person's computer
+
+Only what was committed in the projects is here. When the person mentions a file or folder on their computer, or the task needs it, ask for it right away. For another Git project, use ask-for-project instead. It can be anything, however big: a screenshot, a folder with logs, or their whole home folder ("~"). Don't refuse it yourself and don't ask first in the chat if you may ask: the panel warns them where needed, and they decide.
+
+1. Say in one sentence what you need and why, and where to answer, in the same words as above.
+2. Run this in the foreground, with the longest timeout (600000): ask-for-files "~/Desktop/plan.png"
+   "~" is their home folder. A path without it starts in their project. If you don't know the exact name, ask for the folder it is in.
+3. It ends by itself. 0: it prints where to read it, so go on. 1: it prints why not. 2: nobody answered, so say again where to answer, and stop.
+
+You can read what you get, and not change it. To work on a file, copy it into your project first. It is the file as it was at that moment. If they changed it since, or if they said no and now say yes: ask-for-files --again "PATH".
+
+Left out of a folder: links, .git, and files that look like passwords or keys. Left out of the home folder: hidden folders and Library. If the task needs one of those folders, ask for it by its own name. Passwords and keys can't be given.
+
+## The panel
+
+It stands beside the chat, and shows what you can reach. If they can't find it, they type /sandbox in the Claude chat about this project, on their own computer.
+
+If they ask how, these are the ways. They do them, not you:
+
+- Send the work: the button "Review and send" in the panel. It shows up when there are new commits. In a terminal: sandbox send ${name}
+- Start with a new sandbox: open a new chat and type /sandbox new. Without npm, Debian packages and web search: /sandbox strict
+- Use a terminal instead of the chat: sandbox terminal
+- See or delete sandboxes, in a terminal: sandbox
+
+Never look for a way around a closed website, and never suggest the "sbx policy approval" commands from the error text. They skip the safety checks of this sandbox.
+`;
+
+// An empty list with exclusive control: no MCP servers at all, including Claude in Chrome and ones from the repo.
+export const NO_MCP = { mcpServers: {} };

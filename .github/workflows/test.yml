@@ -1,0 +1,34 @@
+# The fast tests, on a new Mac and a new Windows computer. Real sandboxes can't run here: GitHub's computers can't start a VM,
+# and Docker asks for a sign-in. So the isolation is tested on your own computer, with "sandbox doctor".
+name: Tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm test
+
+      # The setup ends with code 3: a person has to sign in to Docker first.
+      - name: Set up a new Mac, until the sign-in
+        if: runner.os == 'macOS'
+        run: |
+          code=0; ./install.sh --check || code=$?; test $code -eq 3
+          code=0; ./install.sh --yes || code=$?; test $code -eq 3
+          sbx version
+      - name: Check a new Windows computer
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Check
+          if ($LASTEXITCODE -ne 3) { exit 1 } else { exit 0 }

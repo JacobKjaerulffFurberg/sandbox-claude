@@ -1,0 +1,76 @@
+export type Site = { host: string; access: string; canClose: boolean }
+// A file on this computer that Claude asks for. "shown" is where it really is. "warning" is what to know before a yes.
+export type Asked = { shown: string; about: string; canGive: boolean; warning?: string }
+// A closed website that the sandbox tried to reach. With "file", "host" is what Claude asked for: the path of a file, another
+// project ("project:shop-api"), or an app to look at ("app:3000,4000").
+export type Request = { name: string; host: string; kind?: 'file' | 'project' | 'app'; file?: Asked }
+export type Work = { commits: number; unsaved: number }
+// A Git project that Claude has a copy of. "as" is empty for the one that the sandbox was made for.
+export type Project = { as: string; name: string; from: string; branch: string; hasServer: boolean }
+export type Current = {
+  name: string
+  title: string
+  running: boolean
+  open: Site[]
+  refused: string[]
+  // The files that the person lets Claude read. "as" is their name in the sandbox.
+  files: { shown: string; as: string; canClose: boolean }[]
+  // What is not sent yet. Null as long as it is not known.
+  work: (Work & { projects: Record<string, Work> }) | null
+  projects: Project[]
+  apps: { asked: string; port: number; isUp: boolean }[]
+  // When Claude last said that it is done, as long as there is something to send.
+  wantsToSend: string | null
+}
+// What "sandbox watch" prints. A line with a problem has nothing else.
+export type View = {
+  // "together": the other projects that were in the last sandbox of this one.
+  project: { name: string; folder: string; together?: { name: string; from: string; folder: string }[] } | null
+  making: boolean
+  current: Current | null
+  waiting: Request[]
+  problem?: string
+}
+// This chat works in the sandbox. "chat" is its id there. With "hasTalked", it can't go back.
+// "wasNormal": it had messages before, so the person may want it back.
+export type Seat = { chat: string; hasTalked: boolean; wasNormal?: boolean }
+// What "sandbox send --review" prints: one item for each branch with new commits.
+export type Item = {
+  id: string
+  project: string
+  branch: string
+  tip: string
+  goal: { kind: 'server' | 'project'; where: string; base: string | null }
+  isUpdate: boolean
+  baseToo: boolean
+  // The title and what the whole change is, the same in every project, and what changed in this one.
+  title: string
+  text: string
+  about: string
+  commits: string[]
+  // "diff" is null where it is too long, or not text. "added" is null if it is not text.
+  files: { file: string; added: number | null; removed: number | null; diff: string | null }[]
+  checks: { file: string; why: string }[]
+  problem: { what: string; next: string } | null
+}
+export type Result = { project: string; branch: string; kind: 'server' | 'project'; url?: string; isMade?: boolean; isNew?: boolean; canSignIn?: boolean; ghProblem?: string; problem?: { what: string; next: string } }
+// The review in the panel. "off" has what the person leaves out, "seen" the file that is open, "long" the projects with all files shown, and "results" is there after sending.
+export type Review = { name: string; items: Item[]; left: string[]; off: string[]; long: string[]; seen: string | null; results: Result[] | null }
+export type Note = { text: string; kind: 'busy' | 'done' | 'problem' }
+
+declare module 'claude-code' {
+  interface PluginState {
+    'sandbox': {
+      view: Shaped<View | null>
+      note: Shaped<Note | null>
+      answering: Shaped<Record<string, string>>
+      isOn: Shaped<boolean>
+      seat: Shaped<Seat | null>
+      isChoosing: Shaped<boolean>
+      kind: Shaped<'strict' | 'web'>
+      zoom: Shaped<number>
+      review: Shaped<Review | null>
+      without: Shaped<string[]>
+    }
+  }
+}
