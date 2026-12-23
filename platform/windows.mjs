@@ -60,7 +60,47 @@ if ($answer -eq 'OK') { exit 0 } else { exit 3 }`,
 
 // In a .cmd file "%" must be doubled. Paths can't contain a double quote on Windows.
 const quote = (s) => `"${String(s).replaceAll('%', '%%')}"`;
-export const launcher = (program, args) => `@echo off\r\n${[program, ...args].map(quote).join(' ')} %*\r\nexit /b %ERRORLEVEL%\r\n`;
+// Windows reads such a file again after each line, and "sandbox uninstall" deletes this one. So "(goto)" first ends the file,
+// and the rest of the line still runs. The exit code is the one of the program.
+export const launcher = (program, args) => `@(goto) 2>nul & ${[program, ...args].map(quote).join(' ')} %*\r\n`;
+
+// The list of folders where this person's terminals look for commands. It can have names such as %USERPROFILE% in it, and
+// those stay as they are. A terminal that is already open keeps its old list.
+const USER_PATH = `$ErrorActionPreference = 'Stop'
+$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($env:ASK_KEY)
+$old = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+$kind = if ($key.GetValueNames() -contains 'Path') { $key.GetValueKind('Path') } else { 'ExpandString' }
+$isIt = { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\\') -eq $env:ASK_FOLDER }
+$found = [bool]($old.Split(';') | Where-Object $isIt)
+if ($env:ASK_DO -eq 'look') { if ($found) { exit 0 } else { exit 3 } }
+if ($found -eq ($env:ASK_DO -eq 'add')) { exit 0 }
+$new = if ($found) { ($old.Split(';') | Where-Object { -not (& $isIt) }) -join ';' } elseif ($old) { $old.TrimEnd(';') + ';' + $env:ASK_FOLDER } else { $env:ASK_FOLDER }
+$key.SetValue('Path', $new, $kind)
+# Removing a variable that does not exist changes nothing, and tells every open program to read the list again. That can
+# take a few seconds, so not for a list that is only for tests.
+if ($env:ASK_KEY -eq 'Environment') { [Environment]::SetEnvironmentVariable('SANDBOX_NOTHING', $null, 'User') }`;
+async function userPath(what, folder) {
+  // The variable is for tests.
+  const result = await ps(USER_PATH, { ASK_DO: what, ASK_FOLDER: folder, ASK_KEY: process.env.SANDBOX_PATH_KEY || 'Environment' });
+  if (result.code !== 0 && !(what === 'look' && result.code === 3)) throw new Error(`The list of folders with commands could not be read or changed: ${result.stderr.trim()}`);
+  return result.code === 0;
+}
+export const isOnPath = (folder) => userPath('look', folder);
+export const addToPath = (folder) => userPath('add', folder);
+export const removeFromPath = (folder) => userPath('remove', folder);
+
+// The entry in Windows Terminal that install.ps1 made. Only if it opens this launcher: another copy of this tool can have its own.
+export function removeTerminalEntry(program) {
+  const folder = path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'Windows Terminal', 'Fragments', 'Sandbox');
+  const file = path.join(folder, 'sandbox.json');
+  try {
+    if (!JSON.parse(fs.readFileSync(file, 'utf8')).profiles.some((p) => p.commandline.toLowerCase().includes(program.toLowerCase()))) return;
+  } catch {
+    return; // it is not there, or not ours
+  }
+  fs.unlinkSync(file);
+  if (!fs.readdirSync(folder).length) fs.rmdirSync(folder);
+}
 
 export async function openTerminal(name, program, args) {
   const file = path.join(paths.run, `${name}.cmd`);

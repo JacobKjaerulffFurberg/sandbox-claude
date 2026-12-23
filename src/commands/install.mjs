@@ -96,7 +96,7 @@ function addPanel(argv) {
   writeAtomic(where, `// Written by sandbox install.\nexport const PROGRAM: string[] = ${JSON.stringify(argv)}\n`, 0o644);
 }
 
-function addShortcuts(argv) {
+async function addShortcuts(argv) {
   const program = launcherPath('sandbox');
   const added = [];
   const skillFile = path.join(paths.claudeSkill, 'SKILL.md');
@@ -106,7 +106,10 @@ function addShortcuts(argv) {
     addPanel(argv);
     added.push('In a new Claude chat about your project, type /sandbox. That chat then works in the sandbox, with a panel beside it.');
   }
-  if (process.platform !== 'win32') {
+  if (process.platform === 'win32') {
+    await platform.addToPath(paths.bin);
+    added.push('Type sandbox in any new terminal.');
+  } else {
     const dir = binDirs.find((d) => (process.env.PATH || '').split(':').includes(d) && canWrite(d));
     const link = dir && path.join(dir, 'sandbox');
     const existing = link && fs.lstatSync(link, { throwIfNoEntry: false });
@@ -139,9 +142,10 @@ function isSameVersion() {
 export const isOlderInstalled = () => fs.existsSync(paths.app) && !isSameVersion();
 
 // True if this version and the shortcuts (if wanted) are there.
-export function isInstalled({ shortcuts }) {
+export async function isInstalled({ shortcuts }) {
   const current = isSameVersion() && fs.existsSync(launcherPath('sandbox'));
-  return current && (!shortcuts || (fs.existsSync(path.join(paths.claudeSkill, 'hooks', 'register.tsx')) && (hasShortcut() || process.platform === 'win32')));
+  if (!current || !shortcuts) return current;
+  return fs.existsSync(path.join(paths.claudeSkill, 'hooks', 'register.tsx')) && (process.platform === 'win32' ? platform.isOnPath(paths.bin) : hasShortcut());
 }
 
 export async function install(_args, options) {
@@ -153,7 +157,7 @@ export async function install(_args, options) {
   const app = path.join(paths.app, 'bin', 'sandbox.mjs');
   writeAtomic(launcherPath('sandbox'), platform.launcher(tools.node, [app]), 0o755);
   // Windows can't start a .cmd file without a shell, and a shell could read a message as a command. So the panel starts Node itself.
-  const shortcuts = options['no-shortcuts'] ? [] : addShortcuts([tools.node, app]);
+  const shortcuts = options['no-shortcuts'] ? [] : await addShortcuts([tools.node, app]);
   forgetName();
   if (options.quiet) return;
 
@@ -169,6 +173,10 @@ export async function install(_args, options) {
 export async function uninstall() {
   const left = Object.keys(loadState().sandboxes);
   for (const dir of binDirs) if (ownLink(path.join(dir, 'sandbox'))) fs.unlinkSync(path.join(dir, 'sandbox'));
+  if (process.platform === 'win32') {
+    await platform.removeFromPath(paths.bin);
+    platform.removeTerminalEntry(launcherPath('sandbox'));
+  }
   const skillFile = path.join(paths.claudeSkill, 'SKILL.md');
   if (fs.existsSync(skillFile) && fs.readFileSync(skillFile, 'utf8').includes(MARK)) {
     fs.unlinkSync(skillFile);

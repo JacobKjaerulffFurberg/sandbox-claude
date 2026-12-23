@@ -40,7 +40,7 @@ export async function plan({ shortcuts = true } = {}) {
   if (off.some(([key]) => key === 'ssh.agentForwardingEnabled')) {
     changes.push({ what: 'Restart Docker Sandboxes, so the SSH setting takes effect (stops running sandboxes)', how: 'sbx daemon restart', run: () => sbxRun(['daemon', 'restart']) });
   }
-  if (!isInstalled({ shortcuts })) {
+  if (!(await isInstalled({ shortcuts }))) {
     changes.push({
       what: isOlderInstalled() ? 'Update the sandbox tool to this version' : shortcuts ? 'Add /sandbox to Claude, and sandbox to the terminal' : 'Put the sandbox tool in its own folder',
       how: `sandbox install${shortcuts ? '' : ' --no-shortcuts'}`,

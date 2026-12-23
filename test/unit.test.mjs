@@ -184,7 +184,8 @@ test('state is saved, found by short name, and forgotten', () => {
   forgetSandbox('blog-ef67');
   assert.equal(loadState().sandboxes['blog-ef67'], undefined);
   assert.ok(loadState().usedNames.includes('blog-ef67'));
-  assert.equal(fs.statSync(path.join(process.env.SANDBOX_ROOT, 'state.json')).mode & 0o777, 0o600);
+  // Windows has no such numbers. There, a home folder is closed to other people by itself.
+  if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(process.env.SANDBOX_ROOT, 'state.json')).mode & 0o777, 0o600);
 });
 
 test('projects are checked before anything is created', async () => {
@@ -226,7 +227,7 @@ test('a project folder with its own Git settings can not start a program here', 
 
 test('launchers quote every path', () => {
   assert.equal(mac.launcher('/a b/node', ["/it's/app.mjs", '$(x)']), `#!/bin/sh\nexec '/a b/node' '/it'\\''s/app.mjs' '$(x)' "$@"\n`);
-  assert.equal(windows.launcher('C:\\Program Files\\node.exe', ['C:\\Users\\A %x% B\\app.mjs']), '@echo off\r\n"C:\\Program Files\\node.exe" "C:\\Users\\A %%x%% B\\app.mjs" %*\r\nexit /b %ERRORLEVEL%\r\n');
+  assert.equal(windows.launcher('C:\\Program Files\\node.exe', ['C:\\Users\\A %x% B\\app.mjs']), '@(goto) 2>nul & "C:\\Program Files\\node.exe" "C:\\Users\\A %%x%% B\\app.mjs" %*\r\n');
 });
 
 test('output never depends on colour, and wraps', () => {
@@ -255,10 +256,73 @@ test('hints can be copied as they are, with or without colour', () => {
   forgetName();
   const plain = withRealName('sandbox send app-k3fz');
   assert.notEqual(plain, 'sandbox send app-k3fz');
-  assert.match(plain, /bin\/sandbox"? send app-k3fz$/);
+  assert.match(plain, /bin[\\/]sandbox(?:\.cmd)?"? send app-k3fz$/);
   assert.equal(withRealName('\u001b[36msandbox send app-k3fz\u001b[39m'), `\u001b[36m${plain}\u001b[39m`);
   assert.equal(withRealName('Make this sandbox chat work'), 'Make this sandbox chat work');
   forgetName();
+});
+
+test('on Windows, a hint works in both kinds of terminal, and "sandbox" itself after the install', { skip: process.platform !== 'win32' }, async (t) => {
+  const file = launcherPath('sandbox'); // in a folder with spaces
+  fs.mkdirSync(paths.bin, { recursive: true });
+  fs.writeFileSync(file, windows.launcher(process.execPath, ['-p', 'process.argv.slice(1).join()']));
+  forgetName();
+  const hint = withRealName('sandbox send app-k3fz');
+  const inFile = path.join(temp, 'typed.cmd');
+  fs.writeFileSync(inFile, `@echo off\r\n${hint}\r\n`);
+  for (const [program, args] of [['powershell.exe', ['-NoProfile', '-Command', hint]], ['cmd.exe', ['/d', '/c', inFile]]]) {
+    assert.equal(spawnSync(program, args, { encoding: 'utf8' }).stdout.trim(), 'send,app-k3fz', program);
+  }
+
+  // The list of folders of a person, in a place for tests. What was in it stays exactly the same.
+  const key = `Software\\sandbox-unit-${process.pid}`;
+  process.env.SANDBOX_PATH_KEY = key;
+  const reg = (...args) => spawnSync('reg.exe', args, { encoding: 'utf8' }).stdout;
+  const now = () => /Path\s+(REG_\w+)\s+(.*?)\r?\n/.exec(reg('query', `HKCU\\${key}`, '/v', 'Path')).slice(1);
+  t.after(() => {
+    delete process.env.SANDBOX_PATH_KEY;
+    reg('delete', `HKCU\\${key}`, '/f');
+    forgetName();
+  });
+  const mine = '%USERPROFILE%\\my tools;C:\\other;';
+  reg('add', `HKCU\\${key}`, '/v', 'Path', '/t', 'REG_EXPAND_SZ', '/d', mine, '/f');
+  assert.equal(await windows.isOnPath(paths.bin), false);
+  for (let i = 0; i < 2; i++) await windows.addToPath(paths.bin);
+  assert.deepEqual(now(), ['REG_EXPAND_SZ', `${mine}${paths.bin}`]);
+  assert.equal(await windows.isOnPath(paths.bin), true);
+  for (let i = 0; i < 2; i++) await windows.removeFromPath(paths.bin);
+  assert.deepEqual(now(), ['REG_EXPAND_SZ', mine.slice(0, -1)]);
+
+  const old = process.env.PATH;
+  process.env.PATH = `${old};${paths.bin}`;
+  forgetName();
+  assert.equal(withRealName('sandbox send app-k3fz'), 'sandbox send app-k3fz');
+  process.env.PATH = old;
+});
+
+test('on Windows, uninstalling ends calmly, and takes its entry in Windows Terminal with it', { skip: process.platform !== 'win32' }, (t) => {
+  // It deletes its own launcher while that runs. The exit code still arrives.
+  const file = path.join(temp, 'deletes itself.cmd');
+  for (const code of [0, 7]) {
+    fs.writeFileSync(file, windows.launcher(process.execPath, ['-e', 'fs.unlinkSync(process.argv[1]); process.exit(Number(process.argv[2]))']));
+    const r = spawnSync('powershell.exe', ['-NoProfile', '-Command', `& '${file}' '${file}' ${code}; exit $LASTEXITCODE`], { encoding: 'utf8' });
+    assert.deepEqual([r.status, r.stdout.trim(), r.stderr.trim(), fs.existsSync(file)], [code, '', '', false]);
+  }
+
+  const old = process.env.LOCALAPPDATA;
+  t.after(() => (process.env.LOCALAPPDATA = old));
+  process.env.LOCALAPPDATA = path.join(temp, 'local');
+  const folder = path.join(process.env.LOCALAPPDATA, 'Microsoft', 'Windows Terminal', 'Fragments', 'Sandbox');
+  const entry = path.join(folder, 'sandbox.json');
+  windows.removeTerminalEntry(launcherPath('sandbox')); // nothing there
+  fs.mkdirSync(folder, { recursive: true });
+  const write = (program) => fs.writeFileSync(entry, JSON.stringify({ profiles: [{ name: 'Claude in a sandbox', commandline: `cmd.exe /k "${program}"` }] }));
+  write('C:\\elsewhere\\sandbox.cmd');
+  windows.removeTerminalEntry(launcherPath('sandbox'));
+  assert.ok(fs.existsSync(entry), 'the entry of someone else is gone');
+  write(launcherPath('sandbox'));
+  windows.removeTerminalEntry(launcherPath('sandbox'));
+  assert.ok(!fs.existsSync(folder) && fs.existsSync(path.dirname(folder)));
 });
 
 test('the permissions table says everything in words, with what is waiting first', () => {
@@ -341,15 +405,31 @@ test('a file request travels as a website name, and comes back exactly', () => {
 });
 
 test('a person can give anything of theirs, with a warning where it matters, but never keys or passwords', () => {
-  const [home, repoPath] = [fs.realpathSync(os.homedir()), fs.realpathSync(temp)];
+  const [home, repoPath] = [os.homedir(), temp].map((folder) => fs.realpathSync.native(folder));
   const box = { repoPath };
-  for (const file of ['..', '../..', '.ssh/id_ed25519', '.aws', 'Library/Keychains', 'library/Cookies', 'Library/Application Support/Google/Chrome/Default/History', '.config/gh/hosts.yml', '.claude/.credentials.json', 'code/.env', 'code/.git/config', 'code/id_rsa']) assert.ok(whyNot(path.join(home, file)), file);
+  for (const file of ['..', '../..', '.ssh/id_ed25519', '.aws', 'Library/Keychains', 'library/Cookies', 'Library/Application Support/Google/Chrome/Default/History', '.config/gh/hosts.yml', '.claude/.credentials.json', 'code/.env', 'code/.git/config', 'code/id_rsa', 'code/test/server.key', 'AppData/Local/Microsoft/Edge/User Data/Default/History', 'AppData/Roaming/Opera Software/Opera Stable/History', 'AppData/Roaming/GitHub CLI/hosts.yml', 'AppData/Roaming/Microsoft/Protect/x']) assert.ok(whyNot(path.join(home, file)), file);
   for (const file of ['', '.claude', '.zshrc', 'Library/Application Support/Godot', '../../etc/hosts']) assert.deepEqual([whyNot(path.join(home, file)), typeof warningFor(path.join(home, file), box)], [null, 'string'], file);
   for (const file of ['Desktop/plan.png', 'code/my-app', 'Documents', 'code/cookies']) assert.deepEqual([whyNot(path.join(home, file)), warningFor(path.join(home, file), box)], [null, null], file);
   assert.deepEqual([whyNot(path.join(repoPath, 'draft.txt')), warningFor(path.join(repoPath, 'draft.txt'), box)], [null, null]);
   assert.ok(whyNot(path.join(repoPath, '.env')));
-  assert.equal(lookUp('~/../../etc/hosts', box), fs.realpathSync('/etc/hosts')); // looked up first, then judged
+  const hosts = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32', 'drivers', 'etc', 'hosts') : '/etc/hosts';
+  assert.equal(lookUp(`~/${path.relative(home, hosts)}`, box), fs.realpathSync.native(hosts)); // looked up first, then judged
   assert.deepEqual([describe('~', box).shown, describe('~', box).canGive], ['~ (your home folder)', true]);
+});
+
+test('a folder never brings the keys and passwords in it, on any computer', async () => {
+  const name = 'keys-ab23';
+  fs.mkdirSync(path.join(stagingPath(name), '.git'), { recursive: true });
+  const top = path.join(temp, 'with keys');
+  const secret = ['.env', 'id_rsa', 'secrets.json', 'sub/.netrc', 'sub/server.key', '.ssh/config'];
+  for (const file of ['notes.txt', 'sub/plan.txt', ...secret]) {
+    fs.mkdirSync(path.dirname(path.join(top, file)), { recursive: true });
+    fs.writeFileSync(path.join(top, file), 'x');
+  }
+  const gave = await giveIn(name, { repoPath: '/elsewhere' }, top);
+  const there = fs.readdirSync(path.join(stagingPath(name), '.given', 'with keys'), { recursive: true }).map((file) => file.split(path.sep).join('/'));
+  assert.deepEqual(there.sort(), ['notes.txt', 'sub', 'sub/plan.txt']);
+  assert.equal(gave.left.flatMap((l) => l.files).length, secret.length);
 });
 
 test('a link to a key is seen as the key', { skip: process.platform === 'win32' }, () => {

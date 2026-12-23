@@ -23,8 +23,13 @@ const INSIDE = `/run/sandbox/source/${GIVEN}`; // the same folder, as the sandbo
 const REAL_COPY = { file: 200e6, all: 2e9 };
 // These hold keys, passwords for servers, or what a browser keeps. They are never given, and left out of a folder.
 const PRIVATE = new Set(['.git', '.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker']);
-const KEPT = /\/\.config\/(?:gh|gcloud|op)(?:\/|$)|\/(?:library|appdata)\/(?:.*\/)?(?:keychains|cookies|safari|mail|messages|chrome[^/]*|chromium|firefox|bravesoftware|microsoft edge[^/]*|arc|vivaldi|com\.operasoftware\.[^/]*)(?:\/|$)/i;
-const isPrivate = (file) => looksSecret(file) || KEPT.test(file.split(path.sep).join('/')) || file.split(path.sep).some((part) => PRIVATE.has(part.toLowerCase()));
+const KEPT = /\/\.config\/(?:gh|gcloud|op)(?:\/|$)|\/(?:library|appdata)\/(?:.*\/)?(?:keychains|cookies|safari|mail|messages|chrome[^/]*|chromium|firefox|bravesoftware|microsoft edge[^/]*|arc|vivaldi|com\.operasoftware\.[^/]*|opera software|github cli|gcloud|microsoft\/(?:edge[^/]*|credentials|protect|vault|crypto))(?:\/|$)/i;
+// The patterns are written with "/", and a path on Windows has "\".
+function isPrivate(file) {
+  const parts = file.split(path.sep);
+  const plain = parts.join('/');
+  return looksSecret(plain) || KEPT.test(plain) || parts.some((part) => PRIVATE.has(part.toLowerCase()));
+}
 // Folders of programs, right in the home folder. They are left out of it, and can be asked for by name.
 const ofPrograms = (name) => name.startsWith('.') || ['library', 'appdata'].includes(name.toLowerCase());
 

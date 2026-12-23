@@ -14,23 +14,32 @@ function Test-Command([string]$Name) { [bool](Get-Command $Name -ErrorAction Sil
 if ([Environment]::OSVersion.Version.Build -lt 22000) { Stop-Setup 'This needs Windows 11.' }
 if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { Stop-Setup 'This needs an x64 PC.' }
 
-# Reading this needs no administrator. Turning it on does, so a person has to do that.
+# What only a person can do. It is collected first, so that one run shows everything that is missing.
+$first = @()
+# Reading this needs no administrator. Turning it on does.
 $hypervisor = Get-CimInstance -ClassName Win32_OptionalFeature -Filter "Name='HypervisorPlatform'"
 if ($hypervisor.InstallState -ne 1) {
-    Stop-Setup 'Windows Hypervisor Platform is off.' @(
+    $first += @{ What = 'Windows Hypervisor Platform is off.'; Next = @(
         'An administrator can turn it on in PowerShell, followed by a restart:',
-        'Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All')
+        'Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All') }
 }
-if (-not (Test-Command ssh.exe)) { Stop-Setup 'The OpenSSH client is missing.' @('Add it in Settings > System > Optional features > OpenSSH Client.') }
+if (-not (Test-Command ssh.exe)) { $first += @{ What = 'The OpenSSH client is missing.'; Next = @('Add it in Settings > System > Optional features > OpenSSH Client.') } }
 
 $packages = [ordered]@{ git = 'Git.Git'; node = 'OpenJS.NodeJS.LTS'; sbx = 'Docker.sbx' }
 $missing = @($packages.Keys | Where-Object { -not (Test-Command $_) })
+foreach ($one in $first) {
+    Write-Host "Do this yourself first: $($one.What)"
+    foreach ($line in $one.Next) { Write-Host "  $line" }
+}
 if ($missing.Count) {
     Write-Host "Will be installed with winget: $($missing -join ', ')"
     Write-Host 'After that, these change on this computer, if they are not like this yet:'
     Write-Host '  - All websites are blocked for sandboxes by default'
     Write-Host "  - Sandboxes can't use your SSH keys, browser or copied text (Docker Sandboxes restarts)"
-    Write-Host '  - /sandbox in Claude, and an entry in Windows Terminal'
+    Write-Host '  - /sandbox in Claude, sandbox in the terminal (added to your Path), and an entry in Windows Terminal'
+}
+if ($first.Count) { Write-Host 'Nothing was changed. After that first step, run this again.'; exit 3 }
+if ($missing.Count) {
     if ($Check) { Write-Host 'Nothing was changed. To set it up, run this again without -Check.'; exit 3 }
     if (-not $Yes -and (Read-Host 'Install these? Type yes or no') -notmatch '^(y|yes)$') { Write-Host 'Cancelled. Nothing was changed.'; exit 130 }
     foreach ($name in $missing) {

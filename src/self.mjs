@@ -17,7 +17,18 @@ export function ownLink(link) {
     return false;
   }
 }
-export const hasShortcut = () => binDirs.some((dir) => ownLink(path.join(dir, 'sandbox')));
+// Whether "sandbox" works in this terminal. On Windows, one that was open during the install does not know it yet.
+export const hasShortcut = () =>
+  process.platform === 'win32'
+    ? (process.env.PATH || '').split(path.delimiter).some((dir) => dir.replace(/\\$/, '').toLowerCase() === paths.bin.toLowerCase())
+    : binDirs.some((dir) => ownLink(path.join(dir, 'sandbox')));
+
+// The full path, in a form that can be typed. PowerShell can't start a program from a path that is quoted as a whole, and
+// cmd does not know "~". Both take quotes around only the folders that need them.
+const typed = (file) =>
+  process.platform === 'win32'
+    ? file.split(path.sep).map((part) => (/^[\p{L}\p{N}._:~-]*$/u.test(part) ? part : `"${part}"`)).join(path.sep)
+    : /\s/.test(file) ? `"${file}"` : tilde(file);
 
 const VERBS = 'terminal|chat|create|list|send|permissions|allow|block|give|remove|doctor|install|uninstall|setup|help';
 // Only where a command can stand: at the start of a line, or after ": ", a quote or a bracket. "Sandbox" is also a
@@ -29,7 +40,7 @@ export function withRealName(text) {
   if (name === undefined) {
     const launcher = launcherPath('sandbox');
     if (hasShortcut()) name = 'sandbox';
-    else if (fs.existsSync(launcher)) name = /\s/.test(launcher) ? `"${launcher}"` : tilde(launcher);
+    else if (fs.existsSync(launcher)) name = typed(launcher);
     else name = 'sandbox';
   }
   return text.replace(MENTION, (_, before) => `${before}${name} `);

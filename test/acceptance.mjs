@@ -525,9 +525,9 @@ try {
     const installed = await node(path.join(binDir, 'sandbox'), ['list', '--json'], { env: { ...process.env, PATH: '/usr/bin:/bin' } });
     ok(installed.code === 0 && JSON.parse(installed.stdout).length === 1, 'the installed command does not work', installed.all);
     const { isInstalled } = await import('../src/commands/install.mjs');
-    ok(isInstalled({ shortcuts: true }), 'setup does not see that it is installed');
+    ok(await isInstalled({ shortcuts: true }), 'setup does not see that it is installed');
     fs.appendFileSync(path.join(root, 'app', 'src', 'cli.mjs'), '// an older version\n');
-    ok(!isInstalled({ shortcuts: true }), 'setup would keep an older version');
+    ok(!(await isInstalled({ shortcuts: true })), 'setup would keep an older version');
     const panel = path.join(claudeDir, 'skills', 'sandbox');
     ok(fs.existsSync(path.join(panel, 'SKILL.md')) && fs.existsSync(path.join(panel, 'hooks', 'register.tsx')), 'the panel is missing');
     ok(fs.readFileSync(path.join(panel, 'hooks', 'where.ts'), 'utf8').includes(path.join(root, 'app', 'bin', 'sandbox.mjs')), 'the panel does not know where the program is');
