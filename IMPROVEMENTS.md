@@ -32,13 +32,41 @@ Someone can open all websites again for one other sandbox. We tried it: ours sta
 sbx policy allow network --sandbox NAME "**"
 ```
 
-### What to do
+### The idea: let the person choose
 
-1. **Look first.** If there are no other sandboxes and no rules, go on as now: nobody notices it.
-2. **If there are, ask, and don't stop.** Say in plain words what changes for them, and offer to keep their websites open: a rule for each sandbox that exists, before everything is closed by default. A sandbox that they make later starts closed, so say that too, with the command.
-3. **Remember what each setting was.** Then `sandbox uninstall` can offer to put it back (`sbx settings unset KEY`). Never do it without asking: other sandboxes may count on it by then.
-4. **Find out if ours can have a Docker Sandboxes of their own**, with its own settings. That would solve all of it. Not looked at yet.
-5. Ask Docker for SSH and browser settings for one sandbox.
+The setup looks at what is there first:
+
+- **Nothing was chosen yet:** no website rules, no changed settings, and no sandboxes. Then set it up as now, without an extra question.
+- **Something was chosen, or there are other sandboxes:** show what they have now, and ask.
+
+```
+You already use Docker Sandboxes. These settings count for all your sandboxes:
+
+  Websites    balanced: many common websites are open
+  SSH keys    sandboxes can use them
+  Browser     sandboxes can open pages in it
+
+  1  Use the safe settings for all sandboxes (recommended)
+     Your other sandboxes lose these too. Uninstalling can put them back.
+  2  Keep my settings
+     Nothing changes for your other sandboxes. But Claude in our sandbox can do the same as they can.
+```
+
+The setup can tell the two apart: `sbx settings ls --json` says for each setting if it is `default` or `override`, and `sbx diagnose --json` says if website rules were chosen. Docker leaves SSH keys and the browser **on** by default. So someone with other sandboxes may count on them without ever having chosen them. That is why other sandboxes are a reason to ask too.
+
+What it needs:
+
+1. **Be honest about "keep".** It makes our sandbox weaker: with SSH keys on, a program in it can sign in as the person, for example to push to GitHub. So the panel, `sandbox list` and `sandbox doctor` must say what is open, and not promise that it is closed. The tests for it say "your choice", not `PASS`.
+2. **Remember the choice** in this tool's own settings. Today it refuses to start when one of these is on. It should accept only what the person chose to keep, and still stop when something else was opened later.
+3. **Let them change it later**, with `sandbox setup` again. For scripts: `--keep-settings` or `--replace-settings`. With only `--yes` and settings that someone chose, stop and ask for one of the two. Never replace them silently.
+4. **With "replace", remember what each setting was**, so `sandbox uninstall` can offer to put it back. Also offer to keep the websites open for the sandboxes that exist, with the rule above. One that they make later starts closed, so show the command.
+
+To find out first:
+
+- What `balanced` opens, and if our strict and web profiles still mean something on top of it. We can close websites for one sandbox, but not "all except these".
+- If ours can have a Docker Sandboxes of their own, with its own settings. Then nobody has to choose.
+
+And ask Docker for SSH and browser settings for one sandbox.
 
 ## 2. Make installing simpler
 
