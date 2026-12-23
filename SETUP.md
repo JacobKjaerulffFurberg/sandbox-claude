@@ -4,11 +4,12 @@ You are helping someone set up a sandbox for Claude Code on their own computer. 
 
 ## Rules
 
-- Show the person the list of changes and get a clear yes **in the chat** before you run anything with `--yes`.
+- Show the person the list of changes and get a clear yes **in the chat** before you run anything with `--yes` or `-Yes`.
 - Never ask for a password, token or API key, and never type one. The person signs in themselves.
 - Never weaken the setup to get past an error. Don't use `allow-all`, a `**` rule or `sbx policy reset`.
 - If Docker Sandboxes already has a different network policy, stop and show it. That is the person's decision.
 - Change only what these commands change.
+- Tell the person that the website, SSH and browser settings count for **all** Docker sandboxes on this computer, not only for these. If `sbx ls` shows sandboxes already, say it before you ask for the yes: the setup also restarts Docker Sandboxes, which stops them.
 
 ## Steps (Mac)
 
@@ -23,6 +24,19 @@ Step 4 is safe to repeat. It only does what is missing.
 
 To update later, run `git pull` in this folder, and then the same steps.
 
+## Steps (Windows)
+
+It works on Windows 11, but was only tested briefly, on one PC. Say this first. What was tried is in WINDOWS-TEST.md.
+
+1. In this folder, run `powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Check`. It changes nothing. It ends with exit code 3 when something is left to do, which is normal.
+2. If it says that Windows Hypervisor Platform is off, the person has to turn it on. Give them the command that it shows, for PowerShell **as administrator**. Then they restart the computer and come back to this chat.
+3. Show the person the list in short, simple words. Ask for a yes.
+4. After the yes, run the same command with `-Yes` in place of `-Check`. The person signs in to Docker halfway, so run it in a terminal that they can see, if you have a tool for that. If not, ask them to run it themselves. The first time it can take several minutes.
+5. The setup ends with isolation tests. If a line says `FAIL`, do the same as in step 6 for the Mac.
+6. Tell them to open a new terminal before they type `sandbox`. One that was open already doesn't know the command.
+
+It is safe to repeat. To update, run `git pull`, and then the same steps.
+
 ## Then tell the person
 
 - Restart Claude. Then open a new chat about a project and type `/sandbox`. That chat now works in a sandbox: they type their task there. A panel opens beside it. It shows on a map what the sandbox can reach, and has buttons to answer when Claude asks for a website, a file or another project.
@@ -31,8 +45,4 @@ To update later, run `git pull` in this folder, and then the same steps.
 - Or open a terminal in a project folder and run `sandbox terminal`. If Claude says they are not logged in, type `/login` there.
 - Without the panel, answer Claude's requests with `sandbox permissions` in a second terminal.
 - You can't send the work for them: a person has to look at it first. In a terminal, they do it with `sandbox send`.
-- To undo everything, run `sandbox uninstall`.
-
-## Windows
-
-The Windows version is written but **has never been run**. Say this first. If the person still wants to try, follow WINDOWS-TEST.md.
+- To remove the tool, run `sandbox uninstall`. Docker Sandboxes and its settings stay as they are.

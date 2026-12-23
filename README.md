@@ -15,7 +15,7 @@ Claude works freely, without permission prompts, in a sealed-off Linux machine t
 | | |
 |---|---|
 | **Mac** with an Apple chip, macOS 14 or newer | Works. This is an early version, used on one Mac so far |
-| **Windows 11** | Written, but never run on a real PC. Don't rely on it yet |
+| **Windows 11** on an x64 PC | Works. Tested briefly, on one PC: the setup, the isolation, and work on three projects at once. The panel in Claude was not tried there yet. See [WINDOWS-TEST.md](WINDOWS-TEST.md) |
 | **Linux**, or a Mac with an Intel chip | Not supported |
 
 You need Claude Code (in Claude Desktop, a terminal or VS Code) with a Claude plan, and a free Docker account. Docker Sandboxes, which does the sealing off, is [free, also for work](https://docs.docker.com/sandboxes-cli/), and you don't need Docker Desktop.
@@ -42,9 +42,23 @@ cd sandbox
 
 `./install.sh --check` only shows what is missing. It changes nothing.
 
+On **Windows**, use PowerShell, and `install.ps1` in place of `install.sh`:
+
+```powershell
+git clone ADDRESS sandbox
+cd sandbox
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+With `-Check` at the end, it only shows what is missing. If Windows Hypervisor Platform is off, it says how to turn that on. That needs an administrator and a restart, once. Afterwards, open a new terminal: one that was open already doesn't know the `sandbox` command.
+
+### Do you use Docker Sandboxes for other things too?
+
+The setup changes settings that count for **all** Docker sandboxes on your computer: websites are closed by default, and SSH keys and your browser are off. Removing this tool doesn't change them back. To open all websites again for one other sandbox: `sbx policy allow network --sandbox NAME "**"`. If you already chose other website rules for Docker Sandboxes, the setup stops and leaves them alone. We want to make this better: see [IMPROVEMENTS.md](IMPROVEMENTS.md).
+
 ### Update, or remove
 
-To update, run `git pull` and then `./install.sh` in the folder you cloned. To remove it, run `sandbox uninstall`. Both keep your sandboxes.
+To update, run `git pull` and then `./install.sh` (on Windows `install.ps1`, as above) in the folder you cloned. To remove it, run `sandbox uninstall`. Both keep your sandboxes.
 
 ## Use it
 
@@ -158,8 +172,8 @@ The .NET SDK is not included, so `dotnet` is of limited use for now.
 
 - **Only committed files are copied.** `.env` files and other ignored files never enter the sandbox. Secrets that you *committed* do.
 - **Claude needs another file?** Mention it in the chat, and Claude asks for it. It can be anything of yours, also your whole home folder: then the panel shows a warning first. Did you say no by mistake? Tell Claude that it can have it.
-- **What stays out:** keys, passwords and what browsers keep can't be given. In a folder, files that look like that are left out, with links and `.git`. Your home folder comes without `Library` and hidden folders. Claude can ask for one of those by name.
-- **Big folders are fine.** On a Mac, giving a file takes almost no time and no space, also for a 20 GB file or 100,000 small ones. Claude sees the files as they were at that moment. Click the switch to take them back.
+- **What stays out:** keys, passwords and what browsers keep can't be given. In a folder, files that look like that are left out, with links and `.git`. Your home folder comes without `Library` (on Windows `AppData`) and hidden folders. Claude can ask for one of those by name.
+- **Big folders are fine.** On a Mac, giving a file takes almost no time and no space, also for a 20 GB file or 100,000 small ones. Claude sees the files as they were at that moment. On Windows, a file of more than 1 GB was given in a second too, if it is on the same disk as your home folder. But there, Claude can also see what you change in that file later. Click the switch to take them back.
 - **Uncommitted work inside the sandbox is never sent.** Ask Claude to commit it.
 - **Website blocked?** Answer in the `/sandbox` panel. Allow it only if you know the website and why Claude needs it.
 - **Claude did not go on?** It waits nine minutes for an answer. After that, type `Try again` in its chat.
@@ -178,10 +192,10 @@ It is plain Node.js, without any packages to install. The commands are in `src/`
 ```bash
 npm test                  # a second, no sandboxes
 npm run test:panel        # a few seconds, needs Claude Code
-npm run test:acceptance   # about a minute, with real sandboxes
+npm run test:acceptance   # about a minute, with real sandboxes, only on a Mac
 ```
 
-The tests don't touch your own setup or your own sandboxes. To try a change for real, run `./install.sh` again. On GitHub, the first group also runs on a new Mac and a new Windows computer for every change.
+The tests don't touch your own setup or your own sandboxes. To try a change for real, run `./install.sh` or `install.ps1` again. On GitHub, the first group also runs on a new Mac and a new Windows computer for every change.
 
 ## Licence
 

@@ -120,7 +120,7 @@ test('the page for a new pull request is known for each server, and lookalikes a
 test('Claude asks for a project by the name that the person used, and the exact name wins', async () => {
   const code = path.join(temp, 'code');
   for (const name of ['shop-app', 'shop-api', 'shop_system-config', 'Shop API']) await throwawayRepo(path.join(code, name));
-  const at = (name) => fs.realpathSync(path.join(code, name));
+  const at = (name) => fs.realpathSync.native(path.join(code, name)); // also where Windows gives a short name, such as RUNNER~1
   const box = { repoPath: path.join(code, 'shop-app') };
   assert.equal(findProject('shop-api', box), at('shop-api'));
   assert.equal(findProject('shop system config', box), at('shop_system-config'));

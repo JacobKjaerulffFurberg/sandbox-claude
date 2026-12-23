@@ -17,9 +17,9 @@ Claude in the sandbox runs `ask-for-website NAME` and waits. The request shows u
 
 ### When Claude asks for a file
 
-Claude runs `ask-for-files PATH` and waits. The question travels as the name of a website that doesn't exist, which your computer blocks and reads. So nothing in the sandbox can reach your files. Only after your yes does your computer put the files in the one folder that the sandbox can read and not change: the copy that it was made from. On a Mac that takes no time and no space, because the disk keeps the data once until one of the two changes. So your own folder is never shared itself, and nothing in the sandbox can change it, not even as root. This is tested. On Windows, the file gets a second name instead, and only the read-only folder protects it. That is **untested**. You can take files back, but Claude may remember what it read.
+Claude runs `ask-for-files PATH` and waits. The question travels as the name of a website that doesn't exist, which your computer blocks and reads. So nothing in the sandbox can reach your files. Only after your yes does your computer put the files in the one folder that the sandbox can read and not change: the copy that it was made from. On a Mac that takes no time and no space, because the disk keeps the data once until one of the two changes. So your own folder is never shared itself, and nothing in the sandbox can change it, not even as root. This is tested. On Windows, the file gets a second name instead, and only the read-only folder protects it. That held when we tried it on a real PC, also as root and after a remount. But there it stays the same file: what you change in it later can show up in the sandbox, until you take it back. You can take files back, but Claude may remember what it read.
 
-Your computer looks up where the path really leads and shows you that. It refuses keys, `.env` files, what browsers keep, and more than your own home folder. For your whole home folder, hidden folders, `Library` and folders of the system it shows a warning, and you decide. In a folder, links, `.git` and files that look like secrets are left out, and from the home folder also `Library` and hidden folders. It can only recognise secrets by their names, so look at what you give. The sandbox isn't told whether a file exists.
+Your computer looks up where the path really leads and shows you that. It refuses keys, `.env` files, what browsers keep, and more than your own home folder. For your whole home folder, hidden folders, `Library` (on Windows `AppData`) and folders of the system it shows a warning, and you decide. In a folder, links, `.git` and files that look like secrets are left out, and from the home folder also `Library` or `AppData`, and hidden folders. It can only recognise secrets by their names, so look at what you give. The sandbox isn't told whether a file exists.
 
 ### When Claude asks for another project
 
@@ -120,6 +120,14 @@ Seen working in the real Claude Desktop app: the panel with its map, one chat fo
 
 One chat for everything was tested with the real Claude Code, started the way the app starts it, and real sandboxes: a task, a follow-up, a picture, a message typed while Claude works, Stop, a restart, a copy of the chat, `/clear`, `/compact`, and a chat that already had messages. The Claude on this computer was a stand-in that counts: it was only asked for titles.
 
-UNTESTED: a whole real home folder (a made-up one was used), files that are only in iCloud, pushing to GitHub and opening a pull request (branches went to a server on the same computer instead), the pages of GitLab, Bitbucket and Azure, installing on a new computer (the first-time setup did run against a stand-in for Docker Sandboxes), the `dotnet` profile, and everything on Windows.
+UNTESTED: a whole real home folder (a made-up one was used), files that are only in iCloud, pushing to GitHub and opening a pull request (branches went to a server on the same computer instead), the pages of GitLab, Bitbucket and Azure, installing on a new Mac (the first-time setup did run against a stand-in for Docker Sandboxes), and the `dotnet` profile.
+
+### On Windows
+
+Tested briefly on 2026-12-23, on one x64 PC with Windows 11 (build 26300) and Docker Sandboxes v0.57.0. The setup ran from scratch, and tests 1 to 10 and the ones for the strict profile and connectors all passed in `sandbox doctor`. Also with real sandboxes: files are given without the keys in the same folder, can't be changed as root, and can be taken back. Two more projects were asked for and added, all three were changed, and each change arrived on its own branch, with `main` and the real files unchanged. An app in the sandbox answered on the PC after the yes. A closed website opened only after the yes.
+
+Before that day, a folder that was given on Windows brought its `.env` files and keys with it. That is fixed, and has its own test.
+
+UNTESTED on Windows: the panel and the chat in Claude, Stop, a signed-in Claude in the sandbox, the windows to choose a file or folder, and tests 12 to 14. The steps are in [WINDOWS-TEST.md](WINDOWS-TEST.md).
 
 Run `sandbox doctor --details` to repeat tests 1 to 10 on your own computer, with the evidence.

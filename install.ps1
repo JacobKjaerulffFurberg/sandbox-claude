@@ -1,4 +1,4 @@
-# UNTESTED: written for Windows 11, but never run there. See WINDOWS-TEST.md.
+# For Windows 11. Tested briefly, on one PC. See WINDOWS-TEST.md.
 # Sets up the sandbox. Shows what it will change and asks first.
 param([switch]$Check, [switch]$Yes)
 $ErrorActionPreference = 'Stop'

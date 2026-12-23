@@ -1,4 +1,4 @@
-// UNTESTED: written for Windows 11, but never run there. See WINDOWS-TEST.md.
+// For Windows 11. Tested briefly, on one PC. What was not tried yet says UNTESTED. See WINDOWS-TEST.md.
 import fs from 'node:fs';
 import path from 'node:path';
 import { run } from '../src/proc.mjs';
@@ -11,6 +11,7 @@ const POWERSHELL = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'Sys
 const ps = (script, env) =>
   run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-Command', script], { env, allowFail: true, timeout: 0 });
 
+// UNTESTED: the windows to choose a folder or a file, and the question in "dialog".
 export async function pickFolder(prompt, startIn) {
   const result = await ps(
     `[Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -29,7 +30,6 @@ exit 3`,
   return result.stdout.trim();
 }
 
-// UNTESTED, like everything for Windows.
 export async function pickFile(prompt) {
   const result = await ps(
     `[Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -102,13 +102,14 @@ export function removeTerminalEntry(program) {
   if (!fs.readdirSync(folder).length) fs.rmdirSync(folder);
 }
 
+// UNTESTED.
 export async function openTerminal(name, program, args) {
   const file = path.join(paths.run, `${name}.cmd`);
   writeAtomic(file, `@echo off\r\n${[program, ...args].map(quote).join(' ')}\r\n`);
   await run('wt.exe', ['new-tab', '--title', 'Claude in a sandbox', 'cmd.exe', '/k', file]);
 }
 
-// UNTESTED. Only pages of the web: anything else could start a program.
+// Only pages of the web: anything else could start a program.
 export async function openPage(url) {
   if (/^https?:\/\//.test(url)) await run('rundll32.exe', ['url.dll,FileProtocolHandler', url]);
 }
