@@ -1,9 +1,9 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { ui } from './ui.mjs';
 import * as sbx from './sbx.mjs';
 import { git } from './git.mjs';
 import { findSandbox, loadState } from './state.mjs';
+import { realPath } from './paths.mjs';
 import { tilde } from './self.mjs';
 import { clean } from './text.mjs';
 import { UserError } from './errors.mjs';
@@ -13,8 +13,7 @@ export async function projectRoots(folder) {
   const found = await git(folder, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'], { allowFail: true }).catch(() => null);
   if (!found || found.code !== 0) return [];
   const [top, common] = found.stdout.trim().split(/\r?\n/);
-  const real = (p) => (fs.existsSync(p) ? fs.realpathSync(p) : p);
-  return [...new Set([real(top), ...(path.basename(common) === '.git' ? [real(path.dirname(common))] : [])])];
+  return [...new Set([realPath(top), ...(path.basename(common) === '.git' ? [realPath(path.dirname(common))] : [])])];
 }
 
 export const lastUsed = (box) => box.openedAt || box.createdAt;

@@ -23,6 +23,7 @@ Looked up in `sbx` 0.57.0, on Windows:
 
 - **SSH keys and browser:** these settings are for the whole computer. `sbx create` has no option for one sandbox.
 - **Websites:** a rule can be for one sandbox, but "deny" always wins from "allow". So "block everything, except Claude and npm" can't be a rule for one sandbox. It only works when everything is closed by default, and each sandbox opens what it needs.
+- **Policy profiles:** `sbx create --profile` sounds right, but profiles only come from a company that manages Docker Sandboxes centrally. `sbx policy init deny-all --sandbox NAME` is only for Docker's cloud.
 
 ### What works today
 

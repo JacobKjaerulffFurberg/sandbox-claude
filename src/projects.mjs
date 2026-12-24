@@ -12,6 +12,7 @@ import { loadState, settle, stagingPath, updateState } from './state.mjs';
 import { looksSecret } from './risky.mjs';
 import { clean, plural } from './text.mjs';
 import { UserError, notGit } from './errors.mjs';
+import { realPath } from './paths.mjs';
 import { tilde } from './self.mjs';
 
 const COPIES = '.projects'; // in the folder that the sandbox can read
@@ -23,8 +24,8 @@ export async function inspectRepo(input) {
   if (!fs.existsSync(folder)) throw new UserError(`This folder does not exist: ${folder}`, { code: 2 });
   const top = await git(folder, ['rev-parse', '--show-toplevel'], { allowFail: true });
   if (top.code !== 0 || !top.stdout.trim()) throw notGit('sandbox create ~/code/my-app');
-  const repoPath = fs.realpathSync(top.stdout.replace(/\r?\n$/, ''));
-  if (repoPath === os.homedir()) throw new UserError('Your whole home folder is a Git project. Choose a smaller project instead.');
+  const repoPath = realPath(top.stdout.replace(/\r?\n$/, ''));
+  if (repoPath === realPath(os.homedir())) throw new UserError('Your whole home folder is a Git project. Choose a smaller project instead.');
   if (!(await gitOk(repoPath, ['rev-parse', '--verify', 'HEAD^{commit}']))) {
     throw new UserError('This project has no commits yet, so there is nothing to copy.', { next: 'Make a first commit, then try again.' });
   }
@@ -86,7 +87,7 @@ const foldersIn = (folder) => {
 export function findProject(asked, box) {
   if (/^~|[\\/]/.test(asked)) {
     const file = asked.startsWith('~') ? path.join(os.homedir(), asked.slice(1)) : path.resolve(box.repoPath, asked);
-    if (isFolder(file)) return fs.realpathSync.native(file);
+    if (isFolder(file)) return realPath(file);
     asked = path.basename(asked);
   }
   const parents = (projects) => projects.map((p) => path.dirname(p.repoPath));
@@ -97,7 +98,7 @@ export function findProject(asked, box) {
     for (const same of isIt) for (const [folder, names] of seen) {
       const found = names.filter(same).map((name) => path.join(folder, name));
       const best = found.find((one) => fs.existsSync(path.join(one, '.git'))) ?? found[0];
-      if (best) return [fs.realpathSync.native(best), []];
+      if (best) return [realPath(best), []];
     }
     return [null, seen.flatMap(([folder, names]) => names.filter((n) => !PRIVATE.has(n.toLowerCase())).map((n) => path.join(folder, n)))];
   };

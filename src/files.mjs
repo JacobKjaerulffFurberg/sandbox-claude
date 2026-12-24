@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { looksSecret } from './risky.mjs';
-import { paths } from './paths.mjs';
+import { paths, realPath as real } from './paths.mjs';
 import { stagingPath } from './state.mjs';
 import { clean, plural } from './text.mjs';
 import { UserError } from './errors.mjs';
@@ -25,8 +25,8 @@ const REAL_COPY = { file: 200e6, all: 2e9 };
 const PRIVATE = new Set(['.git', '.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker']);
 const KEPT = /\/\.config\/(?:gh|gcloud|op)(?:\/|$)|\/(?:library|appdata)\/(?:.*\/)?(?:keychains|cookies|safari|mail|messages|chrome[^/]*|chromium|firefox|bravesoftware|microsoft edge[^/]*|arc|vivaldi|com\.operasoftware\.[^/]*|opera software|github cli|gcloud|microsoft\/(?:edge[^/]*|credentials|protect|vault|crypto))(?:\/|$)/i;
 // The patterns are written with "/", and a path on Windows has "\".
-function isPrivate(file) {
-  const parts = file.split(path.sep);
+export function isPrivate(file, sign = path.sep) {
+  const parts = file.split(sign);
   const plain = parts.join('/');
   return looksSecret(plain) || KEPT.test(plain) || parts.some((part) => PRIVATE.has(part.toLowerCase()));
 }
@@ -55,7 +55,6 @@ const inside = (file, folder) => {
   const rest = path.relative(folder, file);
   return rest === '' || (rest.split(path.sep)[0] !== '..' && !path.isAbsolute(rest));
 };
-const real = (file) => (fs.existsSync(file) ? fs.realpathSync.native(file) : path.resolve(file));
 
 // Where an asked path is on this computer: "~" is the person's home, and anything else starts in their project.
 export const lookUp = (asked, box) =>

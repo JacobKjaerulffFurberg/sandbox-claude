@@ -3,7 +3,7 @@ import path from 'node:path';
 import { ui } from '../ui.mjs';
 import * as sbx from '../sbx.mjs';
 import { git } from '../git.mjs';
-import { paths } from '../paths.mjs';
+import { paths, realPath } from '../paths.mjs';
 import { getProfile } from '../profiles.mjs';
 import { NO_MCP, guide, managedSettings } from '../managed.mjs';
 import { COMMANDS, answersFor, saveAnswers } from '../ask.mjs';
@@ -92,7 +92,7 @@ export async function checkWalls(name, staging, profile) {
   const closed = ['example.com', ...profile.deny.map((d) => d.host)];
   const [info, claude, ...open] = await Promise.all([sbx.inspect(name), ...['api.anthropic.com', ...closed].map((host) => sbx.checkHost(host, name))]);
   const mounts = [...(info.host_mounts || []), ...(info.runtime_mounts || [])];
-  const only = mounts.length === 1 && mounts[0].read_only === true && fs.realpathSync(mounts[0].host_path) === fs.realpathSync(staging);
+  const only = mounts.length === 1 && mounts[0].read_only === true && realPath(mounts[0].host_path) === realPath(staging);
   if (!only) throw new Error('The sandbox can see folders it should not see.');
   if ((info.mcp_servers || []).length) throw new Error('The sandbox is connected to MCP servers on this computer.');
   if (open[0]) throw new Error('The sandbox can reach websites that are not on its list.');

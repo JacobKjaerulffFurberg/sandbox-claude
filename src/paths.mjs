@@ -1,9 +1,14 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 // The two environment variables exist so tests can run without touching the real setup.
 export const ROOT = process.env.SANDBOX_ROOT || path.join(os.homedir(), '.sandbox');
 export const CLAUDE_DIR = process.env.SANDBOX_CLAUDE_DIR || path.join(os.homedir(), '.claude');
+
+// One way to write a path, so that two can be compared. Windows can name the same folder RUNNER~1 and runneradmin, and only
+// "native" sees that they are the same.
+export const realPath = (file) => (fs.existsSync(file) ? fs.realpathSync.native(file) : path.resolve(file));
 
 export const paths = {
   root: ROOT,

@@ -29,7 +29,7 @@ const { getTools } = await import('../src/config.mjs');
 const { reader, stepOf } = await import('../src/commands/talk.mjs');
 const { typedPath } = await import('../src/commands/permissions.mjs');
 const { plan } = await import('../src/commands/setup.mjs');
-const { askedPath, canTakeBack, kindOf, describe, giveIn, lookUp, takeAllBack, takeBack, warningFor, whyNot } = await import('../src/files.mjs');
+const { askedPath, canTakeBack, kindOf, describe, giveIn, isPrivate, lookUp, takeAllBack, takeBack, warningFor, whyNot } = await import('../src/files.mjs');
 const { paths } = await import('../src/paths.mjs');
 const { forgetName, launcherPath, withRealName } = await import('../src/self.mjs');
 const mac = await import('../platform/mac.mjs');
@@ -432,8 +432,14 @@ test('a folder never brings the keys and passwords in it, on any computer', asyn
   assert.equal(gave.left.flatMap((l) => l.files).length, secret.length);
 });
 
+test('keys and passwords are recognised in a Windows path, also when this runs on a Mac', () => {
+  const home = 'C:\\Users\\test\\';
+  for (const file of ['code\\.env', 'code\\id_rsa', '.ssh\\config', '.claude\\.credentials.json', '.netrc', 'AppData\\Local\\Google\\Chrome\\User Data\\Default\\History', 'AppData\\Local\\Microsoft\\Edge\\User Data', 'AppData\\Roaming\\Microsoft\\Credentials\\1F']) assert.ok(isPrivate(home + file, '\\'), file);
+  for (const file of ['', 'code\\my-app', 'Documents\\keys.txt', 'AppData\\Local\\Microsoft\\Windows', 'code\\.env.example']) assert.ok(!isPrivate(home + file, '\\'), file);
+});
+
 test('a link to a key is seen as the key', { skip: process.platform === 'win32' }, () => {
-  const box = { repoPath: fs.realpathSync(temp) };
+  const box = { repoPath: fs.realpathSync.native(temp) };
   fs.writeFileSync(path.join(temp, 'id_rsa'), 'x');
   fs.symlinkSync(path.join(temp, 'id_rsa'), path.join(temp, 'holiday.png'));
   assert.equal(describe('holiday.png', box).canGive, false);
@@ -445,7 +451,7 @@ test('a path that is typed or dragged into a terminal', { skip: process.platform
 });
 
 test('a folder is given at once, whatever its size, without keys and links, and can be taken back', { skip: process.platform !== 'darwin' }, async () => {
-  const box = { repoPath: fs.realpathSync(temp) };
+  const box = { repoPath: fs.realpathSync.native(temp) };
   const name = 'give-ab23';
   fs.mkdirSync(path.join(stagingPath(name), '.git'), { recursive: true });
   const desk = path.join(temp, 'desk');
@@ -474,14 +480,14 @@ test('a folder is given at once, whatever its size, without keys and links, and 
   takeBack(name, 'desk');
   assert.deepEqual(fs.readdirSync(there), ['2 desk']);
   assert.ok(fs.existsSync(big));
-  await assert.rejects(giveIn(name, box, path.dirname(fs.realpathSync(os.homedir()))), /more than your own files/);
+  await assert.rejects(giveIn(name, box, path.dirname(fs.realpathSync.native(os.homedir()))), /more than your own files/);
 });
 
 test('a whole home folder: 20,000 files at once, without the folders of programs, and locked files go away too', { skip: process.platform !== 'darwin' }, async () => {
   const name = 'home-ab23';
   fs.mkdirSync(path.join(stagingPath(name), '.git'), { recursive: true });
   const old = process.env.HOME;
-  const home = path.join(fs.realpathSync(temp), 'person');
+  const home = path.join(fs.realpathSync.native(temp), 'person');
   for (let i = 0; i < 100; i++) {
     fs.mkdirSync(path.join(home, 'code', `p${i}`), { recursive: true });
     for (let k = 0; k < 200; k++) fs.writeFileSync(path.join(home, 'code', `p${i}`, `${k}.txt`), 'x');
