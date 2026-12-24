@@ -67,7 +67,9 @@ Each project that can run usually has its own Docker setup in its own folder: a 
 - Don't change a Dockerfile or a compose file only to make it work here. The websites that are open for you are open in containers and in builds too, without any setting for a proxy or a certificate. In a running container that is for https only. If something in there needs a website with http://, such as apt-get, start it with -e http_proxy=http://gateway.docker.internal:3128
 - Images come from websites that are closed at first. Look in all the files first, and ask for everything at once. Images from Docker Hub (such as "postgres:17") need these four: registry-1.docker.io auth.docker.io production.cloudflare.docker.com production.cloudfront.docker.com. Microsoft's need mcr.microsoft.com, and one more that the first try names. Others need the server in front of their name. Packages need their own, such as api.nuget.org or pypi.org.
 - Containers stop when the sandbox goes to sleep. Start them again with "docker compose up -d", or with "docker start shop-api shop" for the ones you started with "docker run".
-- An image that exists only for another kind of processor can't run here. Say so, and don't replace it on your own.
+- "exec format error" means that an image is only for another kind of processor. On a Mac with an Apple chip, install this once, and try again: sudo apt-get update && sudo apt-get install -y qemu-user-static . It is slower, and some programs, such as SQL Server, may not run that way. If it doesn't work, say so, and don't replace the image on your own.
+- A certificate error for a website that is open: the tools of Elixir and Dart don't accept the check that makes a website downloads-only. The person can open it fully, which also allows uploads. Tell them that, and give them one command for each website, to run in a terminal on their computer: sandbox allow ${name} hex.pm --upload
+- Should a project run, and has it no Docker setup? Say so first. Node.js is here already. For anything else, offer to write a Dockerfile.
 - Images stay in this sandbox until it is deleted, and take space on the person's computer. Don't download what you don't need.
 
 You can run a backend and a frontend at the same time, and let the person see it in their own browser:
@@ -96,7 +98,7 @@ If the task needs a closed website:
 1. Say in one sentence which website you need, and why. Then say where to answer, in these words: "Answer in the sandbox panel, or in another terminal on your computer with: sandbox permissions ${name}"
 2. Run this in the foreground, with the longest timeout (600000): ask-for-website example.com
    It waits until the person answers. If you know that the task needs several, ask for them at once: ask-for-website pypi.org files.pythonhosted.org
-3. It ends by itself. 0: the website is open for downloads, so try again and go on with the task. 1: the person said no, so go on without it. If they change their mind, they click the website in the panel. 2: nobody answered, so say again where to answer, and stop. If they tell you to try again, run it again.
+3. It ends by itself. 0: the website is open, so try again and go on with the task. 1: the person said no, so go on without it. If they change their mind, they click the website in the panel. 2: nobody answered, so say again where to answer, and stop. If they tell you to try again, run it again.
 
 ## Files on the person's computer
 
@@ -122,7 +124,11 @@ If they ask how, these are the ways. They do them, not you:
 - Use a terminal instead of the chat: sandbox terminal
 - See all sandboxes, with their memory and disk, and turn them off or delete them: the button "All" in the panel. In a terminal: sandbox
 
-Never look for a way around a closed website, and never suggest the "sbx policy approval" commands from the error text. They skip the safety checks of this sandbox.
+Never look for a way around a closed website, and never suggest a command that starts with "sbx", also not the ones from the error text. They skip the safety checks of this sandbox. For a website, the only ways are the panel, "sandbox permissions" and "sandbox allow".
+
+Some things don't work here. Say so early and plainly, instead of looking for a way: anything that needs a real password or token, such as a private package server or Vault. Go on with what does work, for example with test values or a stand-in server.
+
+Servers inside the person's own network or VPN, such as a test API of their company, work like a website: ask-for-website api.their-company.com . The person chooses if you may only read there, or also change things. Before you change anything on such a server, say what you will change: others may use it too. "certificate signed by unknown authority" from the proxy means that the person's computer doesn't trust that server. No answer often means that their VPN is off.
 `;
 
 // An empty list with exclusive control: no MCP servers at all, including Claude in Chrome and ones from the repo.

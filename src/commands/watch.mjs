@@ -38,7 +38,7 @@ export async function snapshot(roots, list, work = {}, chat = null, up = null) {
   const [{ name, running }] = mine;
   const seen = await reach(name);
   const waiting = !running ? [] : [
-    ...seen.blocked.map((b) => ({ name, host: b.host, first: Date.parse(b.first) })),
+    ...seen.blocked.map((b) => ({ name, host: b.host, about: b.about, ...(b.inside ? { inside: true } : {}), first: Date.parse(b.first) })),
     ...seen.askedFiles.map(({ asked, at, kind, ...file }) => ({ name, host: asked, kind, first: Date.parse(at), file })),
   ];
   return {

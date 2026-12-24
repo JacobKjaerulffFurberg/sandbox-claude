@@ -41,7 +41,7 @@ the panel could not be shown. Then the sandbox opens in a terminal instead.
 Do only the one part below that fits. If they typed nothing, first ask with your question tool, so they can
 click: "What would you like to do?", with these four options, and then do the part that fits:
 
-- "Start a sandbox": It can download from npm and Debian. (part 1, web)
+- "Start a sandbox": It can download npm and Linux packages. (part 1, web)
 - "Start a strict sandbox": Claude only, no other websites. (part 1, strict)
 - "Change permissions": See or change which websites the sandbox can reach. (part 2)
 - "Review and send": Get finished work out of the sandbox. (part 3)

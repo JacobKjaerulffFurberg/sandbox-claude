@@ -12,7 +12,7 @@ import { getTools } from '../config.mjs';
 import { platform } from '../../platform/index.mjs';
 import { createSandbox, teachClaude } from './create.mjs';
 import { describeWork } from './list.mjs';
-import { changePermissions, reach } from './permissions.mjs';
+import { changePermissions, reach, refreshInside } from './permissions.mjs';
 import { remove } from './remove.mjs';
 import { send } from './send.mjs';
 
@@ -40,6 +40,7 @@ export async function pickSandbox(target, options, command) {
 export async function refresh(name, box) {
   await sbx.requireSafeSetup();
   await teachClaude(name, box, getProfile(box.profile));
+  await refreshInside(name).catch(() => {}); // it stays as it was
 }
 
 // After a chat: what is waiting, and every next step as one number. Returns true to go back to Claude.

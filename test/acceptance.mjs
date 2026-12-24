@@ -4,6 +4,8 @@
 // Uses its own state folder and its own Claude settings folder, so your real setup is not touched.
 // Tests 1 to 10 are in "sandbox doctor". These are 11 to 15 from the spec, and extras (A1 ...).
 import fs from 'node:fs';
+import dns from 'node:dns/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -311,6 +313,52 @@ try {
   }
 
   if (part === '2') {
+  await test('A23', 'One server inside the network can be opened, to read or to change, and the rest stays closed', async (ok) => {
+    const { openSite, closeSite } = await import('../src/commands/permissions.mjs');
+    const [realWays, realLookup] = [os.networkInterfaces, dns.lookup];
+    const ways = os.networkInterfaces();
+    const lan = Object.values(ways).flat().find((one) => one.family === 'IPv4' && !one.internal)?.address;
+    const name = os.hostname().toLowerCase();
+    if (!lan || !name.endsWith('.local')) return ok(true);
+    // This computer plays the server. A sandbox may never use the computer itself, so for this test it does not know its own address.
+    const server = http.createServer((q, r) => r.setHeader('connection', 'close').end(`got ${q.method}`)).listen(0, lan);
+    await new Promise((done) => server.once('listening', done));
+    const { port } = server.address();
+    const say = console.log;
+    const from = async () => (await sbx.script(strict.name, 'for a in "$1" "$2" "-dx $1"; do timeout 10 curl -s $a | head -c 60 | tr "\\n" " "; echo; done', [`http://${name}:${port}/`, `http://${lan}:${port}/`], { allowFail: true })).stdout.split('\n');
+    const denied = async (address) => (await sbx.checkHost(address, strict.name)) === false;
+    const [a, b, c] = lan.split('.');
+    const beside = `${a}.${b}.${c}.${Number(lan.split('.')[3]) ^ 1}`;
+    try {
+      const own = await openSite(strict.name, name, { inside: true }).catch((e) => e.message);
+      ok(/this computer itself/.test(own), 'this computer could be opened', own);
+      os.networkInterfaces = () => ({});
+      dns.lookup = async () => [{ address: lan }];
+      console.log = () => {};
+      const first = await openSite(strict.name, name).catch((e) => e.message);
+      ok(/inside your own network/.test(first) && !state()[strict.name].sites.length, 'it opened without a second look', first);
+      ok(/^(Blocked|Approval)/.test((await from())[0]), 'it was open before a yes');
+      const waiting = JSON.parse((await cli(['watch', p.folder, '--once'])).stdout).waiting;
+      ok(waiting.find((w) => w.host === name)?.inside, 'the panel does not say that it is inside the network', JSON.stringify(waiting));
+      await openSite(strict.name, name, { inside: true });
+      const read = await from();
+      ok(read[0] === 'got GET' && !read[1].startsWith('got') && !read[2].startsWith('got'), 'only reading does not work as it should', read.join('\n'));
+      ok((await denied(beside)) && (await denied('10.0.0.1')) && (await denied('127.0.0.1')), 'something beside it is open too');
+      await openSite(strict.name, name, { inside: true, upload: true });
+      const change = await from();
+      ok(change[0] === 'got GET' && change[2] === 'got POST' && !change[1].startsWith('got'), 'changing does not work as it should', change.join('\n'));
+      await closeSite(strict.name, name);
+      const after = await from();
+      ok(after.every((line) => !line.startsWith('got')) && (await denied(lan)), 'it did not close', after.join('\n'));
+      const rules = (await sbx.policyRules(strict.name)).filter((r) => r.scope.endsWith(strict.name) && r.decision === 'deny').flatMap((r) => r.resources).filter((r) => r.includes('/'));
+      ok(rules.length === 10, 'the rules are not as before', rules.join(' '));
+    } finally {
+      os.networkInterfaces = realWays;
+      dns.lookup = realLookup;
+      console.log = say;
+      server.close();
+    }
+  });
   await test('A17', 'Claude asks for files, can read them only after a yes, and can never change them', async (ok) => {
     const desk = path.join(temp, 'desk');
     fs.mkdirSync(path.join(desk, 'my pics', '.git'), { recursive: true });
@@ -470,7 +518,7 @@ try {
     const about = (name) => seen.find((w) => w.host === `project:${name}`);
     ok(about('shop-api')?.kind === 'project' && about('shop-api').file.canGive && about('shop config')?.file.canGive && about('nowhere-at-all')?.file.canGive === false, 'the panel does not show the requests', JSON.stringify(seen));
     const answer = (name, ...more) => cli(['give', strict.name, `--answer=project:${name}`, ...more]);
-    const said = await Promise.all([answer('shop-api'), answer('shop config'), answer('nowhere-at-all', '--no')]);
+    const said = await Promise.all([answer('shop-api'), cli(['give', strict.name, config.folder, '--project']) /* without the panel */, answer('nowhere-at-all', '--no')]);
     ok(said.every((r) => r.code === 0), 'an answer failed', said.map((r) => r.all).join(''));
     const told = await asking;
     ok(/shop-api is here now/.test(told.stdout) && /shop config is here now/.test(told.stdout) && /no project called nowhere-at-all/.test(told.stdout), 'Claude was not told', told.stdout);

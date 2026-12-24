@@ -1,9 +1,9 @@
-export type Site = { host: string; access: string; canClose: boolean }
+export type Site = { host: string; access: string; canClose: boolean; inside?: string[] }
 // A file on this computer that Claude asks for. "shown" is where it really is. "warning" is what to know before a yes.
 export type Asked = { shown: string; about: string; canGive: boolean; warning?: string }
 // A closed website that the sandbox tried to reach. With "file", "host" is what Claude asked for: the path of a file, another
 // project ("project:shop-api"), or an app to look at ("app:3000,4000").
-export type Request = { name: string; host: string; kind?: 'file' | 'project' | 'app'; file?: Asked }
+export type Request = { name: string; host: string; kind?: 'file' | 'project' | 'app'; file?: Asked; about?: string | null; inside?: boolean }
 export type Work = { commits: number; unsaved: number }
 // A Git project that Claude has a copy of. "as" is empty for the one that the sandbox was made for.
 export type Project = { as: string; name: string; from: string; branch: string; hasServer: boolean }

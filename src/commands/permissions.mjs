@@ -14,7 +14,10 @@ import { unsentWork } from '../work.mjs';
 import { platform } from '../../platform/index.mjs';
 import { CONNECTORS, getProfile, parseHost } from '../profiles.mjs';
 import { table } from '../table.mjs';
+import { whatIs } from '../sites.mjs';
+import { addressesOf, hasInsideName, isInside, isNever } from '../network.mjs';
 import { clean, plural } from '../text.mjs';
+import { realPath } from '../paths.mjs';
 import { tilde } from '../self.mjs';
 import { Cancelled, UserError } from '../errors.mjs';
 
@@ -70,7 +73,7 @@ export async function reach(name) {
     tries.set(host, { count: count + b.count, first: first < b.first ? first : b.first });
   }
   // The oldest first, so that a new request never moves the ones a person is about to answer.
-  const blocked = [...tries].map(([host, t]) => ({ host, ...t })).sort((a, b) => Date.parse(a.first) - Date.parse(b.first));
+  const blocked = [...tries].map(([host, t]) => ({ host, about: whatIs(host), ...(hasInsideName(host) || box.insideAsked?.includes(host) ? { inside: true } : {}), ...t })).sort((a, b) => Date.parse(a.first) - Date.parse(b.first));
   const describeAsk = { file: describe, project: (asked) => describeProject(asked.slice(8), box), app: describeApp };
   const wantsToSend = asks.get('send:') ?? null;
   asks.delete('send:');
@@ -96,12 +99,12 @@ export const ASKED = { file: 'to read', project: 'to work in a copy', app: 'to s
 
 function show(r) {
   const rows = [
-    ...r.blocked.map((b) => ['Waiting', b.host, `closed, tried ${plural(b.count, 'time')}`]),
+    ...r.blocked.map((b) => ['Waiting', b.host, b.inside ? 'closed. A server inside your own network' : b.about ? `closed. ${b.about}` : `closed, tried ${plural(b.count, 'time')}`]),
     ...r.askedFiles.map((f) => ['Waiting', f.shown, `${ASKED[f.kind]}. ${f.about}${f.warning ? `. ${f.warning}` : ''}`]),
     ['Open', 'Claude', 'always, or it could not answer'],
     ...r.projects.map((p) => ['Open', p.name, `its own copy, from ${p.branch}`]),
     ...r.apps.map((a) => ['Open', `localhost:${a.ports[0]}`, 'an app in your browser']),
-    ...r.open.map((s) => ['Open', s.host, s.access === 'full' ? 'downloads and uploads' : DOWNLOADS]),
+    ...r.open.map((s) => ['Open', s.host, s.inside ? `inside your network, ${s.access === 'full' ? 'can read and change' : 'can only read'}` : s.access === 'full' ? 'downloads and uploads' : DOWNLOADS]),
     ...r.files.map((f) => ['Open', f.shown, 'can read, not change']),
     ...r.closedOnPurpose.map((label) => ['Closed', label, 'on purpose']),
     ...r.refused.map((host) => ['Closed', host, 'you said no']),
@@ -116,7 +119,25 @@ function show(r) {
   }
 }
 
-export async function openSite(name, input, { upload = false } = {}) {
+// The addresses inside the person's network that this sandbox may use.
+const insideOf = (box) => (box.sites || []).flatMap((s) => s.inside || []);
+
+// A server behind a VPN can get another address. So when a sandbox is opened, the names are looked up once more.
+export async function refreshInside(name) {
+  const box = readyBox(name);
+  const sites = await Promise.all(
+    (box.sites || []).map(async (s) => {
+      if (!s.inside) return s;
+      const now = (await addressesOf(s.host)).filter(isInside);
+      return now.length && !now.some(isNever) ? { ...s, inside: now } : s; // nothing found: the VPN is off
+    }),
+  );
+  if (insideOf({ sites }).sort().join() === insideOf(box).sort().join()) return;
+  await sbx.closeOwnNetwork(name, insideOf({ sites }));
+  updateState((s) => void (s.sandboxes[name].sites = sites));
+}
+
+export async function openSite(name, input, { upload = false, inside = false } = {}) {
   const box = readyBox(name);
   const host = parseHost(input);
   const access = upload ? 'full' : 'read';
@@ -135,16 +156,41 @@ export async function openSite(name, input, { upload = false } = {}) {
   if (/(?:^|\.)(?:github\.com|githubusercontent\.com|gitlab\.com|bitbucket\.org)$/.test(host)) {
     ui.warn('The sandbox does not need this to send work: "sandbox send" does that from your computer.');
   }
-  if (upload) ui.warn(`With --upload, anything Claude can read in the sandbox could be sent to ${host}.`);
-  if (!box.isNetworkClosed) await sbx.closeOwnNetwork(name);
-  await sbx.allowHost(name, host, access);
+  const addresses = await addressesOf(host);
+  const mine = addresses.filter(isInside);
+  if (mine.some(isNever)) throw new UserError(`${host} is this computer itself. A sandbox can't use that.`);
+  if (!addresses.length && hasInsideName(host)) throw new UserError(`${host} was not found from this computer.`, { next: 'Is your VPN on? Then try again.' });
+  if (mine.length && !inside) {
+    // A website that nobody knows could also point its name in here. So this always takes a second look.
+    if (ui.interactive) {
+      const chosen = await ui.choose(`${host} is a server inside your own network. What may Claude do there?`, [
+        { label: 'Only read', value: () => openSite(name, host, { inside: true }) },
+        { label: 'Read and change', value: () => openSite(name, host, { inside: true, upload: true }) },
+        { label: 'Keep it closed', value: () => closeSite(name, host) },
+      ]);
+      return chosen();
+    }
+    updateState((s) => {
+      const b = s.sandboxes[name];
+      b.insideAsked = [...new Set([...(b.insideAsked || []), host])].slice(-200);
+      b.refused = (b.refused || []).filter((x) => x !== host);
+    });
+    throw new UserError(`${host} is a server inside your own network, so look again, and choose what Claude may do there.`, { next: `In a terminal: sandbox allow ${name} ${host} --inside` });
+  }
+  if (upload && mine.length) ui.warn(`Claude can change things on ${host}, as far as that server lets this computer do it.`);
+  else if (upload) ui.warn(`With --upload, anything Claude can read in the sandbox could be sent to ${host}.`);
+  const others = insideOf({ sites: (box.sites || []).filter((s) => s.host !== host) });
+  if (!box.isNetworkClosed || mine.length) await sbx.closeOwnNetwork(name, [...others, ...mine]);
+  if (box.sites?.some((s) => s.host === host)) await sbx.closeHost(name, host); // else the downloads-only rule stays in force
+  await sbx.allowHost(name, host, upload && mine.length ? 'change' : access);
   updateState((s) => {
     s.sandboxes[name].isNetworkClosed = true;
     const sites = s.sandboxes[name].sites || [];
-    s.sandboxes[name].sites = [...sites.filter((x) => x.host !== host), { host, access }];
+    s.sandboxes[name].sites = [...sites.filter((x) => x.host !== host), { host, access, ...(mine.length ? { inside: mine } : {}) }];
     s.sandboxes[name].refused = (s.sandboxes[name].refused || []).filter((x) => x !== host);
   });
   await answer(name);
+  if (mine.length) return ui.ok(`${name} can now ${upload ? 'read and change' : 'read'} what is on ${host}. The rest of your network stays closed.`);
   ui.ok(`${name} can now ${upload ? 'download from and upload to' : 'download from'} ${host}. Other sandboxes are not affected.`);
 }
 
@@ -156,6 +202,7 @@ export async function closeSite(name, input) {
   }
   const wasOpen = box.sites?.some((s) => s.host === host);
   if (wasOpen) await sbx.closeHost(name, host);
+  if (box.sites?.some((s) => s.host === host && s.inside)) await sbx.closeOwnNetwork(name, insideOf({ sites: box.sites.filter((s) => s.host !== host) }));
   updateState((s) => {
     const b = s.sandboxes[name];
     b.sites = (b.sites || []).filter((x) => x.host !== host);
@@ -261,7 +308,11 @@ export async function give(args, options) {
   const asked = options.answer;
   if (options.project) {
     if (options.back) return takeProjectBack(name, options.back);
-    return void (await giveProject(name, args[1] ? path.resolve(args[1]) : await pickOne('folder')));
+    const folder = args[1] ? path.resolve(args[1]) : await pickOne('folder');
+    // Claude may be waiting for this one right now.
+    const box = readyBox(name);
+    const wanted = (await reach(name)).askedFiles.find((f) => f.kind === 'project' && realPath(findProject(f.asked.slice(8), box) || '/') === realPath(folder));
+    return void (await giveProject(name, folder, wanted?.asked));
   }
   if (options.back) {
     if (kindOf(options.back) !== 'app') return takeFilesBack(name, options.back);
@@ -352,7 +403,7 @@ export async function allow(args, options) {
     throw new UserError('Name the sandbox and one website.', { next: 'Example: sandbox allow my-app-k3fz pypi.org', code: 2 });
   }
   await openSite(await chooseSandbox(args[0]), args[1], options);
-  if (!options.upload) ui.note('If it still fails, the site may need uploads (for example Git over https). Add --upload only if you trust the site with your code.');
+  if (!options.upload && !options.inside) ui.note('If it still fails, the site may need uploads (for example Git over https). Add --upload only if you trust the site with your code.');
 }
 
 export async function block(args) {

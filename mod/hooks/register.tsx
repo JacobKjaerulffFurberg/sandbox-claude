@@ -24,7 +24,8 @@ const PATIENCE = 5000 // how long a new chat may take to connect its window
 const EMPTY: View = { project: null, making: false, current: null, waiting: [] }
 
 // What a button says while its answer is on the way.
-const BUSY = { allow: 'Opening', reopen: 'Opening', refuse: 'Keeping it closed', close: 'Closing', give: 'Opening', keep: 'Telling Claude', back: 'Closing', out: 'Taking it out' } as const
+const INSIDE = 'This is inside your own network. Claude gets what your computer can get there, without your passwords.'
+const BUSY = { allow: 'Opening', change: 'Opening', reopen: 'Opening', refuse: 'Keeping it closed', close: 'Closing', give: 'Opening', keep: 'Telling Claude', back: 'Closing', out: 'Taking it out' } as const
 type Answer = keyof typeof BUSY
 const busyWords = (one: Request, kind: Answer) => (kind === 'give' && one.kind === 'project' ? 'Copying' : BUSY[kind])
 const PROFILES = { strict: 'Strict', web: 'Web' } as const
@@ -177,8 +178,8 @@ async function run($: EngineInterface, args: string[]) {
 }
 
 // Each of these returns something if it worked.
-async function allow($: EngineInterface, one: Request, then: string) {
-  const worked = await run($, ['allow', one.name, one.host])
+async function allow($: EngineInterface, one: Request, then: string, canChange = false) {
+  const worked = await run($, ['allow', one.name, one.host, ...(one.inside ? ['--inside'] : []), ...(canChange ? ['--upload'] : [])])
   if (worked) await say($, `${one.host} is open. ${then}`, 'done')
   return worked
 }
@@ -207,6 +208,7 @@ async function takeOut($: EngineInterface, one: Request) {
 const work = ($: EngineInterface, one: Request, answer: Answer) =>
   answer === 'give' || answer === 'keep' ? give($, one, answer)
   : answer === 'allow' ? allow($, one, 'Claude goes on by itself. If not, tell it: Try again')
+  : answer === 'change' ? allow($, one, 'Claude goes on by itself. If not, tell it: Try again', true)
   : answer === 'reopen' ? allow($, one, 'Tell Claude: Try again')
   : answer === 'back' ? takeBack($, one)
   : answer === 'out' ? takeOut($, one)
@@ -574,7 +576,7 @@ export const register: Register = on => {
         <Box gap={1} flexWrap="wrap">
           {(['strict', 'web'] as const).map(which => button(`kind-${which}`, `${which === profile ? '● ' : '○ '}${PROFILES[which]}`, `${PROFILES[which]}. ${which === profile ? 'Chosen' : 'Choose this kind'}`, () => update($, newKind, () => which)))}
         </Box>
-        <Text dimColor>{profile === 'web' ? 'Claude can also download from npm and Debian.' : 'Only Claude itself, no other websites.'}</Text>
+        <Text dimColor>{profile === 'web' ? 'Claude can also download npm and Linux packages. It asks for anything else.' : 'Only Claude itself, no other websites.'}</Text>
       </Box>
     )
     const isNew = !box || choosing
@@ -676,9 +678,12 @@ export const register: Register = on => {
       : kindsAsked[0] === 'project' ? `Claude wants its own copy of ${isOne ? 'this project' : 'these projects'}, to read and work in. Yours ${isOne ? 'does' : 'do'} not change.`
       : kindsAsked[0] === 'file' ? `Claude wants to read ${isOne ? 'this' : 'these'}. It can read everything in there, and change nothing.`
       : kindsAsked[0] === 'app' ? 'Claude has something to show you. It opens in your browser.'
+      : asks.some(one => one.inside) ? 'Claude asks for these. Allow only what you know.'
+      : asks.every(one => one.about) ? `Claude needs ${isOne ? 'this' : 'these'} to build or run your project. ${isOne ? 'It opens' : 'They open'} for downloads only.`
       : isOne ? 'Claude wants to download from this website. Allow it only if you know it.' : 'Claude wants to download from these websites. Allow only the ones you know.'
     // A file or folder with a warning gets an answer of its own.
-    const givable = asks.some(one => one.file?.warning && one.kind !== 'project') ? [] : asks.slice(0, SHOWN).filter(one => !one.file || one.file.canGive)
+    const mixed = asks.filter(one => one.kind !== 'app' && !one.inside) // these are looked at one by one
+    const givable = mixed.some(one => one.file?.warning && one.kind !== 'project') ? [] : mixed.slice(0, SHOWN).filter(one => !one.file || one.file.canGive)
     const asked = asks.length > 0 && (
       <Box justifyContent="space-between" alignItems="center" gap={1}>
         <Box flexDirection="column" flexShrink={1}>
@@ -699,7 +704,8 @@ export const register: Register = on => {
       ) : (
         <Box gap={1} flexWrap="wrap">
           {answer(one, 'refuse', 'Keep closed', `Keep closed: ${one.host}`, undefined, first)}
-          {answer(one, 'allow', 'Allow', `Allow ${one.host}`, 'primary')}
+          {answer(one, 'allow', one.inside ? 'Only read' : 'Allow', `${one.inside ? 'Only read' : 'Allow'} ${one.host}`, 'primary')}
+          {one.inside && answer(one, 'change', 'Read and change', `Read and change ${one.host}`)}
         </Box>
       )
     }
@@ -741,7 +747,7 @@ export const register: Register = on => {
                 <Box key={`ask-${idOf(one)}`} flexDirection="column" borderStyle="round" borderColor="warning" paddingX={1}>
                   <Text bold wrap="wrap">{called(one)}</Text>
                   {one.file && <Text dimColor>{one.file.about}</Text>}
-                  {one.file?.warning && <Text wrap="wrap" color="warning">{one.file.warning}</Text>}
+                  {(one.file?.warning || one.inside) && <Text wrap="wrap" color="warning">{one.file?.warning ?? INSIDE}</Text>}
                   {answers(one, i)}
                 </Box>
               ))}
@@ -836,8 +842,8 @@ export const register: Register = on => {
       const isWeb = profile === 'web'
       keys.push('packages')
       return (
-        <Button key="packages" plain label={`npm and Debian: ${isWeb ? 'downloads are open. Close them' : 'closed. Allow downloads'}`} onPress={() => update($, newKind, () => (isWeb ? 'strict' : 'web'))}>
-          {faceOf(isWeb ? 'open' : 'closed', badge('npmjs.com', size.picture), 'npm and Debian', isWeb ? 'Downloads, Node.js' : 'Closed, no Node.js', toggle(isWeb), true)}
+        <Button key="packages" plain label={`Basic downloads: ${isWeb ? 'downloads are open. Close them' : 'closed. Allow downloads'}`} onPress={() => update($, newKind, () => (isWeb ? 'strict' : 'web'))}>
+          {faceOf(isWeb ? 'open' : 'closed', badge('npmjs.com', size.picture), 'Basic downloads', isWeb ? 'npm and Linux packages' : 'Closed, no Node.js', toggle(isWeb), true)}
         </Button>
       )
     }
@@ -893,17 +899,17 @@ export const register: Register = on => {
       ...asks.slice(0, SHOWN).map((one, i) => ({
         key: `ask-${idOf(one)}`,
         kind: 'ask' as const,
-        rows: rowsFor(called(one)) + 2.4 + extraFor(one.file),
+        rows: rowsFor(called(one)) + 2.4 + extraFor(one.file) + (one.inside ? Math.ceil(INSIDE.length / (room * 1.15)) * 0.85 + (room < 40 ? 1.8 : 0) : 0),
         draw: () => (
           <Box flexDirection="column" justifyContent="center" gap="sm" flexGrow={1} borderStyle="round" borderColor={TINT.ask} backgroundColor={`${TINT.ask}1f`} paddingX={1} paddingY={0}>
             <Box alignItems="center" gap={1}>
               <Box flexShrink={0}>{art(one.kind === 'project' ? ICONS.project : one.kind === 'app' ? ICONS.app : one.file ? ICONS.file : badge(one.host, size.picture))}</Box>
               <Box flexDirection="column" flexShrink={1} minWidth={0}>
                 {name(called(one))}
-                {one.file && !one.file.canGive ? <Text dimColor size="footnote" wrap="wrap">{one.file.about}</Text> : about(one.file?.about ?? 'Asks to download')}
+                {one.file && !one.file.canGive ? <Text dimColor size="footnote" wrap="wrap">{one.file.about}</Text> : about(one.file?.about ?? (one.inside ? 'A server inside your network' : one.about) ?? 'Not on our list of known websites')}
               </Box>
             </Box>
-            {one.file?.warning && <Text size="footnote" color="warning" wrap="wrap">{one.file.warning}</Text>}
+            {(one.file?.warning || one.inside) && <Text size="footnote" color="warning" wrap="wrap">{one.file?.warning ?? INSIDE}</Text>}
             {answers(one, i)}
           </Box>
         ),
@@ -913,8 +919,8 @@ export const register: Register = on => {
       ...(others.length ? projects : []).map(one => ({ key: `project-${one.as}`, kind: 'work' as const, rows: rowsFor(one.name), draw: () => projectCard(one) })),
       ...together.map(one => ({ key: `with-${one.folder}`, kind: without.includes(one.folder) ? ('closed' as const) : ('work' as const), rows: rowsFor(one.name), draw: () => togetherCard(one) })),
       { key: 'claude', kind: 'claude', rows: size.row, draw: () => faceOf('claude', spark(size.picture), 'Claude', 'Always open', null, false) },
-      ...(mine?.open ?? []).map(({ host, access, canClose }) => {
-        const words = `${access === 'full' ? 'Downloads and uploads' : 'Downloads only'}${canClose ? '' : ', always'}`
+      ...(mine?.open ?? []).map(({ host, access, canClose, inside }) => {
+        const words = inside ? `Your network, ${access === 'full' ? 'read and change' : 'only read'}` : `${access === 'full' ? 'Downloads and uploads' : 'Downloads only'}${canClose ? '' : ', always'}`
         return { key: `open-${host}`, kind: 'open' as const, rows: rowsFor(host), draw: () => (canClose ? switched(host, true, words) : faceOf('open', badge(host, size.picture), host, words, null, false, rowsFor(host))) }
       }),
       ...given.map(({ shown, as, canClose }) => ({ key: `file-${as}`, kind: 'open' as const, rows: rowsFor(shown), draw: () => (canClose ? switched(as, true, 'Can read, not change', shown) : faceOf('open', ICONS.file, shown, 'Has a copy', null, false, rowsFor(shown))) })),

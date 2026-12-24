@@ -1,3 +1,5 @@
+import { OWN_NETWORK, closedWithout } from './network.mjs';
+import { GIT_SITES } from './sites.mjs';
 import { run } from './proc.mjs';
 import { tool } from './config.mjs';
 import { UserError } from './errors.mjs';
@@ -11,10 +13,6 @@ export const disk = async () => (await json(['df'])) || {};
 // Docker refuses when a sandbox still uses it.
 export const removeImage = (id) => sbx(['template', 'rm', '--force', id]);
 export const inspect = (name) => json(['inspect', name]);
-
-// This computer and its network, as addresses. Without this, a website that a person allowed could point its name at a program
-// on this computer, and read what that answers.
-const OWN_NETWORK = ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16', '::/127', 'fc00::/7', 'fe80::/10'];
 
 // Room for Docker images in the sandbox. Docker's own 10 GB is soon full. It takes only what is really used.
 const DOCKER_DISK = '60g';
@@ -45,9 +43,13 @@ export const attach = (name, extra = []) => sbx(['run', '--name', name, ...extra
 // True if there is a Claude chat in this sandbox that can be continued.
 export const hasChat = async (name) => (await script(name, 'ls "$HOME"/.claude/projects/*/*.jsonl > /dev/null 2>&1', [], { allowFail: true })).code === 0;
 
-export function allowHost(name, host, access) {
-  const methods = access === 'read' ? ['--method', 'GET,HEAD'] : [];
-  return sbx(['policy', 'allow', 'network', '--sandbox', name, host, ...methods]);
+export async function allowHost(name, host, access) {
+  const rule = ['policy', 'allow', 'network', '--sandbox', name, host];
+  // Everything, but still through Docker's proxy: it runs on this computer, so it knows the certificates of the company.
+  if (access === 'change') return sbx([...rule, '--method', 'ANY']);
+  if (access !== 'read') return sbx(rule);
+  await sbx([...rule, '--method', 'GET,HEAD']);
+  if (GIT_SITES.has(host)) await sbx([...rule, '--method', 'POST', '--path', '/**/git-upload-pack']);
 }
 
 // Removes only the rules that opened this website for this one sandbox, then checks that none is left.
@@ -60,8 +62,16 @@ export async function closeHost(name, host) {
   if ((await mine()).length) throw new UserError(`${host} could not be closed.`, { next: `Look at the rules: sbx policy ls ${name} --wide` });
 }
 
-// For sandboxes from before this was part of making one.
-export const closeOwnNetwork = (name) => sbx(['policy', 'deny', 'network', '--sandbox', name, OWN_NETWORK.join(',')]);
+// Closes the person's own computer and network, but for the addresses that they opened. First the new rules, then away with
+// the old ones, so there is no moment with less closed than it should be.
+export async function closeOwnNetwork(name, open = []) {
+  const wanted = new Set(closedWithout(open));
+  const mine = (await policyRules(name)).filter((r) => r.scope === `sandbox:${name}` && r.editable && r.decision === 'deny' && r.resource_type === 'network' && r.resources?.every((one) => /^[\da-f.:]+\/\d+$/i.test(one)));
+  const there = new Set(mine.flatMap((r) => r.resources));
+  const missing = [...wanted].filter((one) => !there.has(one));
+  if (missing.length) await sbx(['policy', 'deny', 'network', '--sandbox', name, missing.join(',')]);
+  for (const rule of mine) if (rule.resources.some((one) => !wanted.has(one))) await sbx(['policy', 'rm', 'network', '--force', '--sandbox', name, '--id', rule.id]);
+}
 
 export const blockUploads = (name, host) =>
   sbx(['policy', 'deny', 'network', '--sandbox', name, '--method', 'POST,PUT,PATCH,DELETE', host]);

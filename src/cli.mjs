@@ -52,9 +52,9 @@ const COMMANDS = {
   allow: {
     run: allow, max: 2, usage: '<sandbox> <website>',
     about: 'Let one sandbox download from one more website.',
-    options: { upload: { type: 'boolean' } },
-    help: ['--upload        Also let it send data to that website'],
-    examples: ['sandbox allow my-app-k3fz pypi.org'],
+    options: { upload: { type: 'boolean' }, inside: { type: 'boolean' } },
+    help: ['--upload        Also let it send data to that website', '--inside        Yes, it is a server inside my own network or VPN'],
+    examples: ['sandbox allow my-app-k3fz pypi.org', 'sandbox allow my-app-k3fz api.mycompany.com --inside --upload'],
   },
   block: { run: block, max: 2, usage: '<sandbox> <website>', about: 'Close a website that you opened before.', options: {}, help: [], examples: ['sandbox block my-app-k3fz pypi.org'] },
   give: {

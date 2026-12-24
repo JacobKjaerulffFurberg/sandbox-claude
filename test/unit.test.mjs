@@ -1,3 +1,4 @@
+import net from 'node:net';
 // Fast tests that need no sandbox and no network: node --test test/unit.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -55,11 +56,11 @@ test('only folders for valid names can ever be deleted', () => {
   assert.equal(path.dirname(stagingPath('a-abcd')), path.join(process.env.SANDBOX_ROOT, 'repos'));
 });
 
-test('one website at a time: no wildcards, IP addresses or local names', () => {
+test('one website at a time: no wildcards, IP addresses or names of this computer', () => {
   assert.equal(parseHost('PyPI.org'), 'pypi.org');
   assert.equal(parseHost('https://user:pw@pypi.org/simple?x=1'), 'pypi.org');
   assert.equal(parseHost('pypi.org/simple'), 'pypi.org');
-  for (const bad of ['', '*', '**', '*.com', 'com', 'localhost', '127.0.0.1', '10.0.0.1/8', '[::1]', '2130706433', '0x7f.1', 'http://127.1/', 'printer.local', 'host.docker.internal', 'a..b', '-a.com', 'a.com:8080', 'a.com,b.com', 'a b.com', '--sandbox.x y']) {
+  for (const bad of ['', '*', '**', '*.com', 'com', 'localhost', '127.0.0.1', '10.0.0.1/8', '[::1]', '2130706433', '0x7f.1', 'http://127.1/', 'host.docker.internal', 'x.gateway.docker.internal', 'metadata.google.internal', '1.0.18.172.in-addr.arpa', 'nexus', 'a..b', '-a.com', 'a.com:8080', 'a.com,b.com', 'a b.com', '--sandbox.x y']) {
     assert.throws(() => parseHost(bad), undefined, bad);
   }
 });
@@ -175,7 +176,7 @@ test('Claude is told how to ask for a website, and not to skip the checks', () =
   // Where to answer is said before Claude starts to wait.
   const where = text.search(/Answer in the sandbox panel.*sandbox permissions a-abcd/);
   assert.ok(where > 0 && where < text.indexOf('ask-for-website example.com'));
-  assert.match(text, /never suggest the "sbx policy approval"/);
+  assert.match(text, /never suggest a command that starts with "sbx"/);
   assert.match(text, /ask-for-files "~\/Desktop\/plan\.png"/);
 });
 
@@ -399,7 +400,7 @@ test('the panel shows what waits in any running sandbox of the project, the olde
   assert.equal(seen.current.name, 'a-1111');
   assert.equal(seen.current.work, null);
   assert.deepEqual((await snapshot(['/a'], list, { 'a-1111': { commits: 2, unsaved: 0 } })).current.work, { commits: 2, unsaved: 0 });
-  assert.deepEqual(seen.waiting, [{ name: 'a-1111', host: 'old.example' }, { name: 'a-1111', host: 'new.example' }]); // not those of another sandbox
+  assert.deepEqual(seen.waiting, [{ name: 'a-1111', host: 'old.example', about: null }, { name: 'a-1111', host: 'new.example', about: null }]); // not those of another sandbox
   assert.equal((await snapshot(['/c'], list)).current, null);
   assert.equal((await snapshot([], list)).project, null);
 });
@@ -649,4 +650,37 @@ test("commits get the person's own name, and the review knows which of their own
   await git(folder, ['add', 'NuGet.Config']);
   await git(folder, ['-c', 'user.name=T', '-c', 'user.email=t@localhost.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'x']);
   assert.deepEqual((await inspectRepo(folder)).secrets, ['NuGet.Config']);
+});
+
+test('a person reads what a website is, and what is not in the sandbox', async () => {
+  const { whatIs } = await import('../src/sites.mjs');
+  const { leftOut } = await import('../src/commands/create.mjs');
+  assert.match(whatIs('production.cloudfront.docker.com'), /Docker Hub/);
+  assert.match(whatIs('westeurope.data.mcr.microsoft.com'), /Microsoft/);
+  for (const host of ['pypi.org.evil.example', 'evil-pypi.org', 'a.pypi.org', 'x.y.data.mcr.microsoft.com']) assert.equal(whatIs(host), null, host);
+  assert.deepEqual(leftOut({ repoName: 'shop', uncommitted: 0, secrets: [] }), []);
+  const [files, secrets] = leftOut({ repoName: 'shop', uncommitted: 2, secrets: ['a.pem'] });
+  assert.match(files, /^2 files in shop .* are not in the sandbox/);
+  assert.match(secrets, /`a\.pem`, which may hold secrets/);
+  const said = [];
+  reader('/x', (...events) => said.push(...events))({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: 'Not logged in · Please run /login' }] } });
+  assert.match(said.at(-1).text, /sandbox terminal/);
+});
+
+test('one server inside the network can be opened, and everything around it stays closed', async () => {
+  const { closedWithout, isInside, isNever, hasInsideName, OWN_NETWORK } = await import('../src/network.mjs');
+  const has = (list, address) => {
+    const rules = new net.BlockList();
+    for (const one of list) { const [start, size] = one.split('/'); rules.addSubnet(start, Number(size), net.isIPv6(start) ? 'ipv6' : 'ipv4'); }
+    return rules.check(address, net.isIPv6(address) ? 'ipv6' : 'ipv4');
+  };
+  assert.deepEqual(closedWithout([]), OWN_NETWORK);
+  const open = ['10.20.30.40', '172.16.0.1', '192.168.255.255', 'fd12:3456::9'];
+  const closed = closedWithout(open);
+  for (const one of open) assert.ok(!has(closed, one), one);
+  for (const one of ['10.20.30.41', '10.20.30.39', '10.20.30.0', '10.0.0.0', '10.255.255.255', '172.16.0.0', '172.16.0.2', '172.31.255.255', '192.168.255.254', '192.168.0.1', 'fd12:3456::8', 'fd12:3456::a', 'fc00::1', '127.0.0.1', '169.254.169.254', '::1', 'fe80::1', '100.64.0.1']) assert.ok(has(closed, one), one);
+  for (const one of ['11.0.0.1', '172.32.0.1', '8.8.8.8', '2606:4700::1']) assert.ok(!has(closed, one) && !isInside(one), one);
+  for (const one of ['127.0.0.1', '169.254.169.254', '::1', '0.0.0.0']) assert.ok(isNever(one), one);
+  assert.ok(hasInsideName('nexus.acme.corp') && !hasInsideName('api.acme.com'));
+  assert.equal(parseHost('https://Nexus.acme.corp/nuget'), 'nexus.acme.corp');
 });

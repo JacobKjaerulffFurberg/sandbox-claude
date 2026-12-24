@@ -57,7 +57,7 @@ Each sandbox is a microVM from Docker Sandboxes, with its own Linux kernel. The 
 | SSH keys and GitHub login | Never enter the VM. Sending happens on your computer |
 | Your browser (Claude in Chrome) | Its route is blocked on your computer, and Claude in the VM refuses all MCP servers |
 | Claude connectors (mail, files, chat) | Their route is blocked in every profile, and Claude in the VM refuses them too |
-| Your computer, router and network | Blocked, also when a website that you allowed points its name at them |
+| Your computer, router and network | Blocked, also when a website that you allowed points its name at them. You can open one server on your network or VPN, never your computer itself |
 | `main` | Work goes to its own branch, and only after you review it |
 
 ## What is not protected
@@ -68,6 +68,7 @@ Each sandbox is a microVM from Docker Sandboxes, with its own Linux kernel. The 
 - **A request can be a trick.** Claude, or something that took it over, chooses the website or file it asks for. Allow only websites you know, and give only files it needs. What you give can leave through any website that is open.
 - **Code and prompts are still sent to Anthropic.** That is how Claude works. In the web profile, Claude's web search also runs through Anthropic.
 - **Programs in the sandbox can use your Claude account.** Docker's network adds your login to everything sent to `api.anthropic.com`, so any program in the VM can use your plan and read your account profile, also without having the login itself. Claude's own tools for this, such as starting a Claude in the cloud, are turned off, and so is web search in the strict profile. But those are settings inside the VM, so they are only a second layer.
+- **A server on your network that you open is really open.** Claude, and any program in the sandbox, can do there what your computer can do without a sign-in, and what they read can leave through any other open website. **Read and change** can damage data that others use. Every allowed website that points its name at that same address can reach it too. The name is looked up again each time the sandbox is opened, so it follows the server to a new address. Other addresses stay closed.
 - **An app that you open runs in your browser.** Such a page can send what it knows to any website, also one that is closed for the sandbox. It can also talk to other apps on `localhost` on your computer, and share cookies with them. So open it only if you would open any other page with the same code. The panel says this before you click.
 - **Several projects in one sandbox can see each other.** What is in one can end up in the pull request of another. Look for that when you add a private project to a public one.
 - **A normal Claude chat is not a sandbox.** Only a chat where the panel says **● In the sandbox** is. The line above the text box says it too.

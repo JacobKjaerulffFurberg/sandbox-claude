@@ -53,6 +53,8 @@ export function stepOf(name, input, folder) {
   return ['step', short(name)];
 }
 
+// In the chat, "/login" would sign in on this computer, not in the sandbox.
+const SIGN_IN = '\n\nThis is about the sandbox. Sign in there once: open a terminal in this project, type `sandbox terminal`, and then `/login`. After that, send your message again.';
 const textIn = (content) => (Array.isArray(content) ? content.map((c) => (c?.type === 'text' ? c.text : `(${c?.type ?? 'nothing'})`)).join('\n') : String(content ?? ''));
 
 // Turns what Claude Code prints into the few things that the panel needs. Helpers of Claude are left out: only the
@@ -75,7 +77,7 @@ export function reader(folder, emit) {
         if (c.type === 'tool_use') {
           const [kind, about] = stepOf(c.name, c.input, folder);
           emit({ is: 'step', id: clean(c.id).slice(0, 80), kind, about });
-        } else if (c.type === 'text' && !streamed && m.message.model === '<synthetic>') emit({ is: 'block' }, { is: 'text', text: cleanBlock(c.text) });
+        } else if (c.type === 'text' && !streamed && m.message.model === '<synthetic>') emit({ is: 'block' }, { is: 'text', text: `${cleanBlock(c.text)}${/\/login\b/.test(c.text) ? SIGN_IN : ''}` });
       }
     } else if (m.type === 'user') {
       for (const c of Array.isArray(m.message?.content) ? m.message.content : []) {
@@ -113,7 +115,8 @@ async function boxFor(folder, options, emit) {
   if (!name) {
     emit({ is: 'busy', text: 'Making the sandbox. This takes about 10 seconds' });
     let repoPath;
-    ({ name, repoPath } = await createSandbox(folder, { profileName: options.profile, quiet: true, isQuick: true }));
+    let left;
+    ({ name, repoPath, leftOut: left } = await createSandbox(folder, { profileName: options.profile, quiet: true, isQuick: true }));
     // The other projects that belong to it, as the person saw them in the panel.
     const others = options.with || [];
     if (others.length) emit({ is: 'busy', text: `Copying ${others.map((other) => clean(path.basename(other))).join(' and ')} too` });
@@ -123,6 +126,7 @@ async function boxFor(folder, options, emit) {
     const box = readyBox(name);
     if (others.length) await teachClaude(name, box, getProfile(box.profile)); // so it knows all of them
     saveSandbox(name, { taughtAt: Date.now() });
+    if (left.length) emit({ is: 'block' }, { is: 'text', text: `${left.join('\n\n')}\n\n` });
   }
   updateState((s) => {
     s.chats = { ...s.chats, [options.chat]: name };

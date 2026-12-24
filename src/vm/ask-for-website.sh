@@ -32,7 +32,7 @@ try() {
 }
 said() { [ "$(cat "$answer" 2>/dev/null)" = "$1" ]; }
 no() { echo "The person keeps $host closed. Do not ask again. Go on without it."; exit 1; }
-yes() { echo "$host is open now, for downloads. Try again."; exit 0; }
+yes() { echo "$host is open now. Try again. A 403 for one request only means that the person opened it to read, not to change."; exit 0; }
 
 [ "$(try)" = open ] && yes
 said no && no
@@ -46,8 +46,8 @@ while [ $SECONDS -lt $end ]; do
     [ "$result" = open ] && yes
     [ -z "$result" ] && failed=$((failed + 1))
     if [ $failed -ge 5 ]; then
-      echo "The person opened $host, but it does not answer. Is the name right?"
-      exit 1
+      echo "The person opened $host, but nothing answers at https://$host/. Try the exact address that you need, with its port, or with http://. If that fails too, the name is wrong, or it is a server inside the person's network and their VPN is off."
+      exit 0
     fi
   fi
   sleep 1

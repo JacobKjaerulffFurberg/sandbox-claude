@@ -43,6 +43,9 @@ It is safe to repeat. To update, run `git pull`, and then the same steps.
 - To work on several projects at once, they name them in the task. Claude asks for each one.
 - To get work out, press **Review and send** in the panel. If they use GitHub, they can sign in once with `gh auth login`. Then the pull requests are opened for them. Without it, their browser opens the page for it, filled in.
 - Or open a terminal in a project folder and run `sandbox terminal`. If Claude says they are not logged in, type `/login` there.
+- If Claude in the chat says they are not logged in: open a terminal in the project folder, run `sandbox terminal`, and type `/login` there. That is needed once.
+- If they have no project to try it on, offer to copy the two folders in `example/` to `~/sandbox-example` and make each a Git project. See `example/README.md`.
+- Say what does not work: anything that needs a real password or token. A server on their company network or VPN works: Claude asks for it, and the panel asks them what it may do there.
 - Without the panel, answer Claude's requests with `sandbox permissions` in a second terminal.
 - You can't send the work for them: a person has to look at it first. In a terminal, they do it with `sandbox send`.
 - To remove the tool, run `sandbox uninstall`. Docker Sandboxes and its settings stay as they are.

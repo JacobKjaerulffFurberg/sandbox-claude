@@ -29,6 +29,15 @@ function explain(repo) {
   return Boolean(repo.uncommitted || repo.secrets.length || repo.submodules || repo.lfs || !repo.origin);
 }
 
+// The same, for the chat: what is not there, and what may be there by mistake.
+export function leftOut(repo) {
+  const some = repo.secrets.slice(0, 5).map((file) => `\`${clean(file).replaceAll('`', '')}\``).join(', ');
+  return [
+    repo.uncommitted ? `${plural(repo.uncommitted, 'file')} in ${clean(repo.repoName)} with changes that you did not commit ${repo.uncommitted === 1 ? 'is' : 'are'} not in the sandbox. Need ${repo.uncommitted === 1 ? 'it' : 'them'}? Commit first, then type \`/sandbox new\` in a new chat.` : '',
+    repo.secrets.length ? `Claude can read ${some}${repo.secrets.length > 5 ? ` and ${repo.secrets.length - 5} more` : ''}, which may hold secrets, because ${repo.secrets.length === 1 ? 'it is' : 'they are'} in Git.` : '',
+  ].filter(Boolean);
+}
+
 const INSTALL_NODE = `
 export DEBIAN_FRONTEND=noninteractive
 for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
@@ -185,7 +194,7 @@ export async function createSandbox(input, { profileName = 'web', quiet = false,
     };
     saveSandbox(name, box);
     warnings.forEach((w) => ui.warn(w));
-    return { name, ...box, repoPath: repo.repoPath, repoName: repo.repoName };
+    return { name, ...box, repoPath: repo.repoPath, repoName: repo.repoName, leftOut: leftOut(repo) };
   } catch (error) {
     if (!quiet && !isStopping()) ui.line('Cleaning up ...');
     await cleanUp();

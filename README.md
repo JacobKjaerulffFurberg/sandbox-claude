@@ -1,6 +1,14 @@
 # Sandbox for Claude Code
 
-Claude works freely, without permission prompts, in a sealed-off Linux machine that only has a **copy** of your project. After the setup, a new sandbox is ready in about ten seconds.
+Let Claude Code work on your projects without asking for permission at every step, in a sealed-off Linux machine that only has a **copy** of them.
+
+**Any language, any framework.** If your project has a `Dockerfile` or a `compose.yaml`, Claude builds and runs it with that. There is nothing to configure.
+
+**You need** a Mac with an Apple chip or a Windows 11 PC, Claude Code with a Claude plan, a project in Git, and a free Docker account.
+
+**Start:** paste this in Claude Code. When it is done, open a new chat about your project and type `/sandbox`.
+
+> Set up the sandbox from https://github.com/JacobKjaerulffFurberg/sandbox-claude on this computer. Clone it, read SETUP.md, and follow it.
 
 - Claude can't see your other files, SSH keys, GitHub login, browser or network.
 - It can only reach the websites you choose. When it needs one more, it asks, and you click **Allow** or **Keep closed**.
@@ -24,18 +32,16 @@ You need Claude Code (in Claude Desktop, a terminal or VS Code) with a Claude pl
 
 ### The easy way: ask Claude
 
-Open Claude Code on your computer and paste this. Put the address of this page where it says ADDRESS:
+Open Claude Code on your computer and paste this:
 
-> Set up the sandbox from ADDRESS on this computer. Clone it, read SETUP.md, and follow it.
+> Set up the sandbox from https://github.com/JacobKjaerulffFurberg/sandbox-claude on this computer. Clone it, read SETUP.md, and follow it.
 
 Claude shows you what will change and asks before it does anything. You do two things yourself: sign in to Docker (a free account is enough), and sign in to Claude in your first sandbox.
 
 ### By hand
 
-Click **Code** at the top of this page, copy the address, and use it in place of ADDRESS:
-
 ```bash
-git clone ADDRESS sandbox
+git clone https://github.com/JacobKjaerulffFurberg/sandbox-claude sandbox
 cd sandbox
 ./install.sh
 ```
@@ -45,7 +51,7 @@ cd sandbox
 On **Windows**, use PowerShell, and `install.ps1` in place of `install.sh`:
 
 ```powershell
-git clone ADDRESS sandbox
+git clone https://github.com/JacobKjaerulffFurberg/sandbox-claude sandbox
 cd sandbox
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
@@ -77,7 +83,7 @@ A panel opens beside the chat, and stays up to date:
 - **Review and send** shows up when there is new work.
 - **−** and **+** zoom the map out and in.
 
-You can start to work at once: `npm install` and web search are on. For no websites at all, switch **npm and Debian** off before your first message, or type `/sandbox strict`.
+You can start to work at once: web search is on, and so are npm and Linux packages. For anything else, such as Python or Java packages, Claude asks. For no websites at all, switch **Basic downloads** off before your first message, or type `/sandbox strict`.
 
 You don't set anything up in advance. Just say it:
 
@@ -100,7 +106,7 @@ If the project already has a sandbox, the chat goes on in that one. For a new on
 
 In a chat that already has messages, `/sandbox` only opens the panel. Press **Use this chat** to go on in the sandbox. Claude there doesn't know what you talked about before.
 
-**Try it:** ask Claude `Get me a joke with: curl https://icanhazdadjoke.com`. The request shows up in the panel.
+**No project at hand?** [example/](example/) has two small ones that belong together, a page in Python and an API in Go. In our test, the app was running 51 seconds after the first message.
 
 ### Without a chat, in a terminal
 
@@ -110,9 +116,54 @@ Go to a project folder and run:
 sandbox terminal
 ```
 
-Type `/exit` to leave. A short menu then lets you send the work, open a blocked website, go back to the same chat, or delete the sandbox. The next day, run the same command and press Enter to go on. Need npm? Use `sandbox terminal --profile web`.
+Type `/exit` to leave. A short menu then lets you send the work, open a blocked website, go back to the same chat, or delete the sandbox. The next day, run the same command and press Enter to go on. For npm, Linux packages and web search, use `sandbox terminal --profile web`.
 
-If Claude ever says you are not logged in, type `/login` there. Later sandboxes are then signed in too.
+If Claude ever says that you are not logged in, also in the chat: run `sandbox terminal` in your project folder, and type `/login` there. Later sandboxes are then signed in too.
+
+### Your project's own Docker files
+
+There is nothing to set up for a language or a database. If your project has a `Dockerfile` or a `compose.yaml`, Claude uses that, as you would, with your files as they are.
+
+**Built and started in a sandbox so far**, each from an ordinary Dockerfile:
+
+| | |
+|---|---|
+| **Frontend** | Next.js, Angular, Vue with pnpm, Svelte with Yarn 4 |
+| **JavaScript and TypeScript** | Bun, Deno |
+| **Python** | Django with pip, FastAPI with uv, Flask with Poetry, conda |
+| **.NET, Java, Kotlin** | ASP.NET, Spring Boot with Maven, Ktor with Gradle |
+| **Others** | Go, Rust, C++ with CMake, Ruby on Rails, PHP with Composer, Elixir\*, Dart\*, R |
+| **Base images** | Debian, Ubuntu, Alpine, Red Hat UBI, distroless, and images for Intel processors |
+
+\* The tools of Elixir and Dart need `sandbox allow NAME WEBSITE --upload` for their own websites. Claude tells you which. Not every website works yet: Fedora's own images pick from dozens of download servers, and you would have to allow each one.
+
+Yours is not in the list? It will probably work: the sandbox only makes Docker work, and knows nothing about your language.
+
+**No Dockerfile?** Claude can still read and change the code. To run it, ask: `Write a Dockerfile for this project`.
+
+**Several projects don't need a shared compose file.** Each one is built and started from its own folder with its own setup, for example an API and a frontend that each have a `Dockerfile`. They can call each other, and you can open them in your browser. A project without a Docker setup, such as a config repository, is there for Claude to read and change, and for the others to use.
+
+- **You allow the websites it downloads from**, such as Docker Hub and NuGet. Containers and builds can reach what you allowed, and nothing else.
+- **Your `.env` is not in there.** Claude makes one with test values if a compose file needs it. An app that can't start without real passwords needs settings for local use.
+- **Space:** images are downloaded for each sandbox, and take the room they need on your disk, up to 60 GB per sandbox. It comes back when you delete the sandbox, not when Claude deletes an image. To choose another limit, set `DOCKER_SANDBOXES_DOCKER_SIZE`, for example to `100g`, before you make a sandbox.
+- **See it and clean up:** press **All** in the panel. It shows every sandbox, whether it is on, and its memory and disk. You can turn one off or delete it there.
+- **Memory:** a sandbox uses what its programs need, up to half of your computer's memory. All of it comes back when the sandbox stops, about 30 seconds after the last use.
+- **Images for Intel processors** work on a Mac with an Apple chip too, but slower. Claude adds what is needed for that. Heavy ones, such as SQL Server, may not run.
+
+#### Servers on your company network or VPN
+
+A test API that you only reach with your VPN on? Name it in the chat, and Claude asks for it. The panel says that it is inside your network, and you choose **Only read** or **Read and change**. Only that one server opens, only for this sandbox. The rest of your network stays closed.
+
+- Your VPN must be on. It was tested with a server on a home network, and not with a company VPN yet.
+- Claude gets what your computer gets there without a sign-in. Your passwords and tokens stay out.
+- For a server with `http://`, Claude has to give a running container one more setting. It knows how.
+
+In a terminal: `sandbox allow NAME api.mycompany.com --inside`, and `--upload` to let it change things too.
+
+#### What does not work yet
+
+- **Anything that needs a real password or token**, such as Vault, or a package server with a sign-in. Use test values.
+- **Commits that have to be signed.**
 
 ### Get the work out
 
@@ -160,26 +211,13 @@ If you see a message about `sbx policy approval`, don't use it. It skips the che
 
 | | strict | web |
 |---|---|---|
-| In a chat | `/sandbox strict`, or switch **npm and Debian** off | `/sandbox` |
+| In a chat | `/sandbox strict`, or switch **Basic downloads** off | `/sandbox` |
 | In a terminal | `sandbox terminal` | `sandbox terminal --profile web` |
 | Websites | Claude only | Claude, npm, Linux packages |
 | Uploads to those sites | | Blocked |
 | Web search | Off | On |
 | Old commits | Left out | Current branch only |
 | Node.js | No | Yes |
-
-## Your project's own Docker files
-
-There is nothing to set up for a language or a database. If your project has a `Dockerfile` or a `compose.yaml`, Claude uses that, as you would, with your files as they are.
-
-**Several projects don't need a shared compose file.** Each one is built and started from its own folder with its own setup, for example an API and a frontend that each have a `Dockerfile`. They can call each other, and you can open them in your browser. A project without a Docker setup, such as a config repository, is there for Claude to read and change, and for the others to use.
-
-- **You allow the websites it downloads from**, such as Docker Hub and NuGet. Containers and builds can reach what you allowed, and nothing else.
-- **Your `.env` is not in there.** Claude makes one with test values if a compose file needs it. An app that can't start without real passwords needs settings for local use.
-- **Space:** images are downloaded for each sandbox, and take the room they need on your disk, up to 60 GB per sandbox. It comes back when you delete the sandbox, not when Claude deletes an image. To choose another limit, set `DOCKER_SANDBOXES_DOCKER_SIZE`, for example to `100g`, before you make a sandbox.
-- **See it and clean up:** press **All** in the panel. It shows every sandbox, whether it is on, and its memory and disk. You can turn one off or delete it there.
-- **Memory:** a sandbox uses what its programs need, up to half of your computer's memory. All of it comes back when the sandbox stops, about 30 seconds after the last use.
-- **Doesn't work:** images that exist only for another kind of processor, such as SQL Server on a Mac with an Apple chip.
 
 ## Good to know
 

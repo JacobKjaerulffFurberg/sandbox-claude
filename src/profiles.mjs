@@ -64,8 +64,9 @@ export function parseHost(input) {
   const labels = text.split('.');
   if (labels.length < 2 || text.length > 253 || !labels.every((l) => LABEL.test(l))) refuse('it is not a full website name.');
   if (/^\d+$/.test(labels.at(-1))) refuse('use a website name, not an IP address.');
-  if (['local', 'localhost', 'internal', 'lan', 'home', 'arpa', 'intranet', 'corp', 'private'].includes(labels.at(-1))) {
-    refuse('it points to your own computer or network.');
+  // Names of a company network, such as nexus.corp, are fine: opening one asks more. See network.mjs.
+  if (['localhost', 'arpa'].includes(labels.at(-1)) || /(?:^|\.)docker\.internal$|^metadata\./.test(text)) {
+    refuse('it points to your own computer.');
   }
   return text;
 }

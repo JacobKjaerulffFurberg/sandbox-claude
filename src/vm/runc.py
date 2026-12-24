@@ -4,7 +4,7 @@
 # program inside where the sandbox's network is, and which certificate to trust. Then the real runc goes on as always.
 # Nothing is written into an image, and what a Dockerfile or a compose file sets itself always wins.
 # It opens nothing: the network rules on the person's computer decide, for containers too.
-import glob, json, os, subprocess, sys
+import ctypes, glob, json, os, shutil, subprocess, sys
 
 REAL = "/usr/bin/runc"
 TRUSTED = "/etc/ssl/certs/ca-certificates.crt"
@@ -48,16 +48,16 @@ def java_list():
 def additions(has_java, is_build=False):
     names = own_names()
     proxy, skip = f"http://{HOST}:{PORT}", ",".join(names)
-    add = {k: INSIDE for k in ("SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "PIP_CERT", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO", "CARGO_HTTP_CAINFO")}
-    add |= {k: proxy for k in ("HTTPS_PROXY", "https_proxy", *(("HTTP_PROXY", "http_proxy") if is_build else ()))}
+    add = {k: INSIDE for k in ("SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "PIP_CERT", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO", "CARGO_HTTP_CAINFO", "CONDA_SSL_VERIFY", "MAMBA_SSL_VERIFY")}
+    add |= {k: proxy for k in ("HTTPS_PROXY", "https_proxy", "YARN_HTTPS_PROXY", *(("HTTP_PROXY", "http_proxy") if is_build else ()))}
     add |= {"NO_PROXY": skip, "no_proxy": skip, "NODE_USE_ENV_PROXY": "1"}
     add["NUGET_CERT_REVOCATION_MODE"] = "offline"  # else .NET tries several more websites, and goes on without them
     if has_java:
         options = [f"-D{s}.proxy{k}={v}" for s in (("http", "https") if is_build else ("https",)) for k, v in (("Host", HOST), ("Port", PORT))]
         options += [f"-Dhttp.nonProxyHosts={'|'.join(names)}", f"-Djavax.net.ssl.trustStore={JAVA_INSIDE}", "-Djavax.net.ssl.trustStoreType=PKCS12", "-Djavax.net.ssl.trustStorePassword=changeit"]
         add["JAVA_TOOL_OPTIONS"] = " ".join(options)
-        # Maven looks at the proxy of Java only when it is told to.
-        add["MAVEN_ARGS"] = "-Daether.transport.http.useSystemProperties=true -Daether.connector.http.useSystemProperties=true"
+        # Maven looks at the proxy of Java only when it is told to. The name of that setting depends on its version.
+        add["MAVEN_ARGS"] = "-Daether.transport.http.useSystemProperties=true -Daether.connector.http.useSystemProperties=true -Daether.transport.apache.useSystemProperties=true"
     return add
 
 
@@ -87,6 +87,58 @@ def start(spec, is_build=False):
     spec["mounts"] = (spec.get("mounts") or []) + [{"destination": to, "type": "bind", "source": of, "options": ["bind", "ro"]} for of, to in mounts]
 
 
+# Red Hat and Fedora: dnf only looks at one place, whatever it is told. So the container gets its own copy of that folder,
+# with the sandbox's certificate added. The copy is beside the container, and goes away with it.
+RED_HAT = "etc/pki/ca-trust/extracted/pem"
+
+
+def red_hat(spec, bundle):
+    folder = os.path.join(bundle, (spec.get("root") or {}).get("path") or "rootfs", RED_HAT)
+    # A link in an image could point anywhere in this sandbox.
+    if os.path.realpath(folder) != os.path.join(os.path.realpath(folder[: -len(RED_HAT)]), RED_HAT) or not os.path.isfile(f"{folder}/tls-ca-bundle.pem"):
+        return
+    mine = os.path.join(bundle, "sandbox-pem")
+    shutil.copytree(folder, mine, symlinks=True)
+    file = f"{mine}/tls-ca-bundle.pem"
+    os.chmod(file, 0o644)
+    with open(file, "ab") as to, open(TRUSTED, "rb") as of:
+        to.write(b"\n" + of.read())
+    spec["mounts"].append({"destination": f"/{RED_HAT}", "type": "bind", "source": os.path.abspath(mine), "options": ["bind", "rw"]})
+
+
+# Images for an Intel processor, on a computer with an Apple chip. This needs the package qemu-user-static, that Claude
+# installs when a project needs it. Linux forgets it when the sandbox stops, so it is told again here.
+INTEL = "/proc/sys/fs/binfmt_misc"
+INTEL_MARK = rb":sandbox-x86_64:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00:\xff\xff\xff\xff\xff\xfe\xfe\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:%s:F"
+
+
+def intel():
+    program = next((p for p in ("/usr/bin/qemu-x86_64-static", "/usr/bin/qemu-x86_64") if os.path.exists(p)), None)
+    if os.uname().machine != "aarch64" or not program or os.path.exists(f"{INTEL}/sandbox-x86_64"):
+        return
+    if not os.path.exists(f"{INTEL}/register"):
+        ctypes.CDLL(None).mount(b"binfmt_misc", INTEL.encode(), b"binfmt_misc", 0, None)
+    with open(f"{INTEL}/register", "wb", buffering=0) as f:
+        f.write(INTEL_MARK % program.encode())
+
+
+# Each of these is an extra. A container without it is better than no container.
+def attempt(work, *args):
+    try:
+        work(*args)
+    except Exception as error:
+        try:
+            with open("/var/log/sandbox-docker.log", "a") as log:
+                print(work.__name__, repr(error), file=log)
+        except OSError:
+            pass
+
+
+def prepare(spec, bundle):
+    start(spec, "buildkit" in os.path.abspath(bundle))
+    attempt(red_hat, spec, bundle)
+
+
 def value_of(args, *names):
     for i, arg in enumerate(args):
         if arg in names and i + 1 < len(args):
@@ -110,7 +162,8 @@ def main():
         command, rest = command_of(args)
         if command in ("create", "run"):
             bundle = value_of(rest, "--bundle", "-b") or "."
-            change(os.path.join(bundle, "config.json"), lambda spec: start(spec, "buildkit" in os.path.abspath(bundle)))
+            change(os.path.join(bundle, "config.json"), lambda spec: prepare(spec, bundle))
+            attempt(intel)
         elif command == "exec" and value_of(rest, "--process", "-p"):
             change(value_of(rest, "--process", "-p"), lambda process: add_env(process, additions(os.path.exists(JAVA_TRUSTED))))
     except Exception as error:  # a container without internet is better than no container
