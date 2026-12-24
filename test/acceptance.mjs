@@ -522,6 +522,20 @@ require('http').createServer(async (q, r) => r.end(q.url !== '/all' ? process.en
     await inside(strict.name, 'docker compose -f try/compose.yaml down -t 1 2>&1; rm -r try');
   });
 
+  await test('A22', 'The overview measures a sandbox without waking it, and turning it off frees its memory', async (ok) => {
+    const look = async () => JSON.parse((await cli(['list', '--panel'])).stdout);
+    const mine = (all) => all.boxes.find((b) => b.name === strict.name);
+    await inside(strict.name, 'true');
+    const on = await look();
+    ok(mine(on)?.isOn && mine(on).memory > 100e6 && mine(on).memory < on.memory.total && mine(on).disk > 50e6 && on.disk.free > 0 && mine(on).projects[0] === 'shop', 'the numbers of a running sandbox are wrong', JSON.stringify(on));
+    const off = await cli(['stop', strict.name]);
+    ok(off.code === 0, 'it could not be turned off', off.all);
+    await look();
+    const after = mine(await look());
+    ok(!after.isOn && after.memory === 0 && after.disk > 50e6, 'it is still on, or measuring woke it', JSON.stringify(after));
+    ok((await inside(strict.name, 'ls README.md')).stdout.includes('README.md'), 'it does not start again');
+  });
+
   await test('A15', 'Ctrl-C in the middle of doctor leaves nothing behind', async (ok) => {
     const canaries = () => fs.readdirSync(os.homedir()).filter((f) => f.startsWith('.sandbox-canary-')).join();
     const start = canaries();

@@ -600,5 +600,21 @@ print(m["value_of"](["--bundle=/a"], "--bundle"), m["value_of"](["-p", "/b", "id
 
 test('Claude uses the Docker files of a project, and there is no special kind for one language', () => {
   assert.match(guide({ name: 'a-abcd', repoName: 'a' }), /docker compose up -d/);
+  // Projects often have only their own Dockerfile, and no compose file that starts them all.
+  assert.match(guide({ name: 'a-abcd', repoName: 'a' }), /docker build -t shop-api \. && docker run -d --name shop-api --network apps/);
   assert.deepEqual(Object.keys(DEFAULT_PROFILES), ['strict', 'web']);
+});
+
+test('old images are only the ones Docker made for Claude, that nothing uses, and never the newest', async () => {
+  const { sortImages, sizeWords, memoryWords } = await import('../src/usage.mjs');
+  const image = (id, day, containers, ...names) => ({ id, created_at: `2026-12-${day}`, containers, names, size: 1000, unique_size: 900 });
+  const claude = 'docker.io/sbx/claude@sha256:aa';
+  const kit = 'docker.io/library/sandbox-kit-assembled:bb';
+  const all = [
+    image('oldest', '01', 0, claude), image('used', '02', 1, kit, claude), image('newest', '09', 0, kit),
+    image('saved', '01', 0, 'docker.io/library/my-own:v1'), image('both', '01', 0, claude, 'docker.io/library/my-own:v2'), image('nameless', '01', 0),
+  ];
+  assert.deepEqual(sortImages(all).old.map((i) => i.id), ['oldest']);
+  assert.equal(sortImages(all).size, 5400);
+  assert.deepEqual([sizeWords(0), sizeWords(5), sizeWords(412e6), sizeWords(12.6e9), sizeWords(563e9), memoryWords(24 * 1024 ** 3)], ['0 MB', 'under 1 MB', '412 MB', '12.6 GB', '563 GB', '24.0 GB']);
 });

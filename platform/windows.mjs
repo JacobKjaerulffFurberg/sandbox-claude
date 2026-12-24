@@ -133,3 +133,14 @@ export async function shareData(all) {
   }
   return failed;
 }
+
+// UNTESTED. The memory of each sandbox, in bytes, by its Docker id. One that is not found is left out, and shown as unknown.
+export async function memoryOf(ids) {
+  if (!ids.length) return {};
+  const { stdout } = await ps(
+    `$ids = $env:SANDBOX_IDS -split ','
+     Get-CimInstance Win32_Process | Where-Object { $_.CommandLine } | ForEach-Object { foreach ($id in $ids) { if ($_.CommandLine.Contains("-id $id")) { "$id $($_.WorkingSetSize)" } } }`,
+    { SANDBOX_IDS: ids.join(',') },
+  );
+  return Object.fromEntries(stdout.trim().split(/\r?\n/).filter(Boolean).map((l) => l.trim().split(' ')).map(([id, size]) => [id, Number(size)]));
+}

@@ -7,7 +7,7 @@ for port in "$@"; do
     exit 1
   fi
   if ! ss -Hltn "sport = :$port" | grep -q .; then
-    echo "Nothing listens on port $port. Start it in its own folder, and try again: keep-running npm run dev"
+    echo "Nothing listens on port $port. Start the project with its own Docker setup and that port open (-p $port:8080), or without one: keep-running npm run dev. Then try again."
     exit 1
   fi
 done

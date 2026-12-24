@@ -56,6 +56,11 @@ export type Item = {
 export type Result = { project: string; branch: string; kind: 'server' | 'project'; url?: string; isMade?: boolean; isNew?: boolean; canSignIn?: boolean; ghProblem?: string; problem?: { what: string; next: string } }
 // The review in the panel. "off" has what the person leaves out, "seen" the file that is open, "long" the projects with all files shown, and "results" is there after sending.
 export type Review = { name: string; items: Item[]; left: string[]; off: string[]; long: string[]; seen: string | null; results: Result[] | null }
+// What "sandbox list --panel" prints, in bytes. "title" is null for a sandbox that this tool did not make. "memory" is null if it could not be measured.
+export type FleetBox = { name: string; isOn: boolean; memory: number | null; disk: number; title: string | null; projects: string[]; made: string | null; isMaking: boolean }
+export type Fleet = { boxes: FleetBox[]; memory: { used: number; total: number }; disk: { used: number; free: number }; shared: number; old: { size: number; count: number } }
+// What happens in the overview now. "ask": the person pressed Delete, and is asked if that is right.
+export type Doing = { name: string; kind: 'ask' | 'stop' | 'remove' | 'clean' }
 export type Note = { text: string; kind: 'busy' | 'done' | 'problem' }
 
 declare module 'claude-code' {
@@ -71,6 +76,9 @@ declare module 'claude-code' {
       zoom: Shaped<number>
       review: Shaped<Review | null>
       without: Shaped<string[]>
+      fleet: Shaped<Fleet | null>
+      isFleet: Shaped<boolean>
+      doing: Shaped<Doing | null>
     }
   }
 }

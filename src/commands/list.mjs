@@ -1,18 +1,24 @@
 import { ui } from '../ui.mjs';
 import * as sbx from '../sbx.mjs';
-import { loadState } from '../state.mjs';
+import { findSandbox, loadState } from '../state.mjs';
+import { UserError } from '../errors.mjs';
 import { unsentWork } from '../work.mjs';
 import { ago, clean, plural } from '../text.mjs';
 import { tilde } from '../self.mjs';
+import { getProfile } from '../profiles.mjs';
+import { projectsOf } from '../projects.mjs';
+import { memoryWords, sizeWords, usage } from '../usage.mjs';
 
 export async function overview() {
   const state = loadState();
-  const live = new Map((await sbx.list()).map((s) => [s.name, s.status]));
+  const [all, sizes] = await Promise.all([sbx.list(), usage().catch(() => null)]);
+  const live = new Map(all.map((s) => [s.name, s.status]));
   const rows = Object.entries(state.sandboxes).map(async ([name, box]) => {
     const status = box.status === 'creating' ? 'unfinished' : live.get(name) || 'missing';
     // Looking inside a stopped sandbox would start it, so only running ones are checked.
     const work = status === 'running' ? await unsentWork(name, box).catch(() => null) : null;
-    return { ...box, name, status, work };
+    const { disk, memory } = sizes?.boxes.find((b) => b.name === name) ?? {};
+    return { ...box, name, status, work, disk, memory };
   });
   return (await Promise.all(rows)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
@@ -39,12 +45,26 @@ export function printBoxes(rows) {
       ['Project', `${clean(tilde(row.repoPath))}${row.baseBranch ? ` (from ${clean(row.baseBranch)})` : ''}`],
       ...(row.profile ? [['Can reach', siteNames(row)]] : []),
       ['Work', describeWork(row.work, row.status)],
+      ...(row.disk === undefined ? [] : [['Uses', `${sizeWords(row.disk)} of disk${row.memory ? `, ${memoryWords(row.memory)} of memory` : ''}`]]),
       ['Made', ago(row.createdAt)],
     ]);
   }
 }
 
+// Everything for the overview in the panel. It never looks inside a sandbox, so it is quick and wakes nothing.
+async function forPanel() {
+  const { sandboxes } = loadState();
+  const { boxes, old, ...rest } = await usage();
+  const about = (name) => {
+    const box = sandboxes[name];
+    if (!box?.repoName) return { title: null, projects: [], made: null };
+    return { title: getProfile(box.profile).title, projects: projectsOf(box).map((p) => clean(p.repoName)), made: ago(box.createdAt) };
+  };
+  return { ...rest, old: { size: old.size, count: old.ids.length }, boxes: boxes.map((b) => ({ ...b, name: clean(b.name), ...about(b.name), isMaking: sandboxes[b.name]?.status === 'creating' })) };
+}
+
 export async function list(_args, options) {
+  if (options.panel) return ui.write(`${JSON.stringify(await forPanel())}\n`);
   const rows = await overview();
   if (options.json) {
     console.log(JSON.stringify(rows, null, 2));
@@ -57,4 +77,25 @@ export async function list(_args, options) {
   }
   ui.line(plural(rows.length, 'sandbox', 'sandboxes'));
   printBoxes(rows);
+  const all = await usage().catch(() => null);
+  if (!all) return;
+  ui.line();
+  ui.line(`Together: ${memoryWords(all.memory.used)} of memory and ${sizeWords(all.disk.used)} of disk, with the ${sizeWords(all.shared)} that all sandboxes share.`);
+  if (all.old.ids.length) ui.next([[`Free ${sizeWords(all.old.size)}: old versions of Docker's Linux for Claude, that no sandbox uses`, 'sandbox clean']]);
+}
+
+// Turns a sandbox off now. By itself, that happens about 30 seconds after the last use.
+export async function stop(args) {
+  if (args.length !== 1) throw new UserError('Name the sandbox to turn off.', { next: 'See your sandboxes: sandbox list', code: 2 });
+  const name = findSandbox(args[0]);
+  await sbx.stop(name);
+  ui.ok(`${name} is off. Its files and its chat are still there, and it starts again with your next message.`);
+}
+
+export async function cleanUp() {
+  const { old } = await usage();
+  const gone = await Promise.all(old.ids.map((id) => sbx.removeImage(id).then(() => true, () => false)));
+  if (!old.ids.length) return ui.ok('There is nothing to clean up.');
+  if (!gone.some(Boolean)) throw new UserError('The old versions could not be removed.', { next: 'Try again when no sandbox is being made.' });
+  ui.ok(`Removed ${plural(gone.filter(Boolean).length, 'old version')} of Docker's Linux for Claude. Your sandboxes did not change.`);
 }

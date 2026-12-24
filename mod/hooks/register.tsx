@@ -3,10 +3,11 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderElement } from 'claude-code'
 
-import type { Asked, Note, Request, Result, Review, Seat, View } from '../types'
+import type { Asked, Doing, Fleet, Note, Request, Result, Review, Seat, View } from '../types'
 import { badge, cube, ICONS, spark, TINT, toggle, wires } from './art'
 import type { Kind, Wire } from './art'
 import { answer as talk, forget, hangUp, resultOf, STEP_TOOLS, STEPS, take } from './chat'
+import { drawFleet } from './fleet'
 import { chosen, drawReview, sendWords } from './review'
 import { PROGRAM } from './where'
 
@@ -18,6 +19,7 @@ const LONG = /[./]|[^./]{16}(?=[^./]{4})/g // where a long website name or path 
 const HUB = 10 // rows of text that the sandbox takes in the map
 const SETTLE = 1000 // how long the list must stand still before a button on it works
 const TELL_AGAIN = 60_000
+const MEASURE_AGAIN = 4000
 const PATIENCE = 5000 // how long a new chat may take to connect its window
 const EMPTY: View = { project: null, making: false, current: null, waiting: [] }
 
@@ -38,6 +40,10 @@ const newKind = atom({ plugin: 'sandbox', key: 'kind' } as const, 'web', { shape
 const review = atom({ plugin: 'sandbox', key: 'review' } as const, null, { shape: 'review-2' })
 // The projects of last time that a new sandbox goes without.
 const left = atom({ plugin: 'sandbox', key: 'without' } as const, [], { shape: 'without-1' })
+// The overview of all sandboxes, whether it is on screen, and what a press there is doing.
+const fleet = atom({ plugin: 'sandbox', key: 'fleet' } as const, null, { shape: 'fleet-1' })
+const isFleet = atom({ plugin: 'sandbox', key: 'isFleet' } as const, false, { shape: 'isFleet-1' })
+const doing = atom({ plugin: 'sandbox', key: 'doing' } as const, null, { shape: 'doing-1' })
 const zoom = atom({ plugin: 'sandbox', key: 'zoom' } as const, 1, { shape: 'zoom-1' })
 
 let folder = '.'
@@ -47,6 +53,7 @@ let steps: { dispose: () => Promise<unknown> }[] = []
 let watching: AsyncGenerator<unknown> | null = null
 let isFollowing = false
 let isClosedByPerson = false
+let isMeasuring = false
 let movedAt = 0
 let toldAt = 0
 let drawn: string[] = [] // the keys of the buttons, in the order they are drawn
@@ -271,6 +278,39 @@ async function send($: EngineInterface) {
   await update($, note, () => null)
 }
 
+// Measures again and again, but only while the overview is on screen.
+async function measure($: EngineInterface) {
+  const { exitCode, stdout } = await $.process.run([...PROGRAM, 'list', '--panel'], { cwd: folder, timeoutMs: 30_000 })
+  if (exitCode !== 0) throw new Error('no answer')
+  await update($, fleet, () => JSON.parse(stdout) as Fleet)
+}
+async function showFleet($: EngineInterface) {
+  await update($, note, () => null)
+  await update($, doing, () => null)
+  await update($, isFleet, () => true)
+  if (isMeasuring) return
+  isMeasuring = true
+  let failed = 0
+  void (async () => {
+    while (await read($, isFleet)) {
+      await measure($).then(() => (failed = 0), () => (failed += 1))
+      if (failed === 3) await say($, 'Docker Sandboxes does not answer. To find out why, type in a terminal: sandbox doctor', 'problem')
+      await $.clock.sleep(MEASURE_AGAIN)
+    }
+  })().catch(() => {}).then(() => (isMeasuring = false))
+}
+const DONE = { stop: 'It is off, and its memory is free. It starts again with the next message in its chat.', remove: 'It is deleted, and its disk space is free. Your own projects did not change.', clean: 'The old versions are gone.' } as const
+async function act($: EngineInterface, kind: Exclude<Doing['kind'], 'ask'>, name: string) {
+  const now = await read($, doing)
+  if (now && now.kind !== 'ask') return // a double click
+  await update($, note, () => null)
+  await update($, doing, () => ({ kind, name }))
+  const worked = await run($, kind === 'clean' ? ['clean'] : [kind, name])
+  await measure($).catch(() => {})
+  await update($, doing, () => null)
+  if (worked) await say($, DONE[kind], 'done')
+}
+
 // This chat takes its place in the sandbox: from now on, what the person types here goes to Claude in there. It stays so
 // after a restart of the app, because it is kept with the chat.
 async function sit($: EngineInterface, wasNormal = false) {
@@ -302,6 +342,7 @@ export const register: Register = on => {
     folder = e.cwd
     await settle($)
     await locate($)
+    await update($, isFleet, () => false)
     if (await read($, isOn)) {
       follow($)
       void open($)
@@ -318,6 +359,7 @@ export const register: Register = on => {
 
   on('ui.close', { id: PANE }, async ($, e, next) => {
     if (e.origin.kind === 'person') isClosedByPerson = true
+    await update($, isFleet, () => false)
     return next(e)
   })
 
@@ -400,6 +442,7 @@ export const register: Register = on => {
     const [word = '', name = ''] = e.args.trim().split(/\s+/)
     if (!['', 'new', 'permissions', 'strict', 'web', 'send'].includes(word)) return next(e)
     isClosedByPerson = false
+    await update($, isFleet, () => false)
     await locate($)
     await update($, isOn, () => true)
     if (!(await show($))) return next(e) // the written instructions take over
@@ -478,17 +521,33 @@ export const register: Register = on => {
       )
     }
     const project = now.project.name
+    // A request is never hidden behind another screen.
+    const asksToo = (key: string, words: string, back: () => Promise<unknown>) => waiting.length > 0 && (
+      <Box justifyContent="space-between" alignItems="center" gap={1}>
+        <Text bold color="warning" wrap="wrap">{`Claude also asks for ${called(waiting[0]!)}${waiting.length > 1 ? ` and ${waiting.length - 1} more` : ''}`}</Text>
+        <Box flexShrink={0}>{button(key, 'Show', `Show what Claude asks for${words}`, back)}</Box>
+      </Box>
+    )
+
+    // The review comes first: Claude opens it by itself when it is done.
+    if (!plan && (await read($, isFleet))) {
+      const close = () => update($, isFleet, () => false)
+      const screen = (
+        <Box flexDirection="column" gap={1}>
+          {asksToo('fleet-asks', '', close)}
+          {message}
+          {drawFleet(await read($, fleet), { ui: $.ui.resolve(e), isDesktop: e.surface === 'desktop', button, here: box?.name ?? null, doing: await read($, doing), ask: name => update($, doing, () => (name ? { kind: 'ask', name } : null)), act: (kind, name) => act($, kind, name), close })}
+        </Box>
+      )
+      keepRing($, keys)
+      return screen
+    }
 
     if (plan) {
       const change = (part: Partial<Review>) => update($, review, old => old && { ...old, ...part })
       const screen = (
         <Box flexDirection="column" gap={1}>
-          {waiting.length > 0 && (
-            <Box justifyContent="space-between" alignItems="center" gap={1}>
-              <Text bold color="warning" wrap="wrap">{`Claude also asks for ${called(waiting[0]!)}${waiting.length > 1 ? ` and ${waiting.length - 1} more` : ''}`}</Text>
-              <Box flexShrink={0}>{button('review-asks', 'Show', 'Show what Claude asks for. Nothing is sent', () => update($, review, () => null))}</Box>
-            </Box>
-          )}
+          {asksToo('review-asks', '. Nothing is sent', () => update($, review, () => null))}
           {drawReview(plan, { ui: $.ui.resolve(e), isDesktop: e.surface === 'desktop', button, keys, change, send: () => send($), close: () => update($, review, () => null) })}
           {message}
         </Box>
@@ -519,6 +578,20 @@ export const register: Register = on => {
       </Box>
     )
     const isNew = !box || choosing
+    // Small, in the corner: every sandbox on this computer.
+    const allButton = () => {
+      const words = 'All sandboxes: what is on, and the memory and disk they use'
+      if (!Svg) return button('fleet', 'All sandboxes', words, () => showFleet($))
+      keys.push('fleet')
+      return (
+        <Button key="fleet" plain label={words} onPress={() => showFleet($)}>
+          <Box key="face-fleet" alignItems="center" gap="xs" borderStyle="round" borderColor="promptBorder" paddingX={0.6} paddingY={0} hover={{ borderColor: TINT.claude, backgroundColor: `${TINT.claude}26` }}>
+            {art(ICONS.boxes)}
+            <Text>All</Text>
+          </Box>
+        </Button>
+      )
+    }
     // One line with something to do, only while there is something to do.
     const bar = (key: string, drawing: string, text: string, label: string, words: string, onPress: () => Promise<unknown>, tint: string) => (
       <Box key={`bar-${key}`} justifyContent="space-between" alignItems="center" gap={1} borderStyle={Svg ? 'round' : undefined} borderColor={`${tint}80`} backgroundColor={Svg ? `${tint}14` : undefined} paddingX={Svg ? 1 : 0} paddingY={Svg ? 0.4 : 0}>
@@ -544,6 +617,7 @@ export const register: Register = on => {
           </Box>
           {message}
           {!now.making && kinds()}
+          <Box>{allButton()}</Box>
           {chatBar}
         </Box>
       )
@@ -562,8 +636,11 @@ export const register: Register = on => {
           <Text bold size="heading" wrap="wrap">{project}</Text>
           <Text dimColor size="footnote">{mine ? `${mine.title} sandbox ${short(mine.name)}` : `New ${PROFILES[profile].toLowerCase()} sandbox. It starts with your first message`}</Text>
         </Box>
-        <Box flexShrink={0} borderStyle={Svg ? 'round' : undefined} borderColor={isRunning ? TINT.open : 'promptBorder'} paddingX={1} paddingY={0} backgroundColor={Svg && isRunning ? `${TINT.open}1f` : undefined}>
-          <Text color={isRunning ? 'success' : undefined} dimColor={!isRunning}>{status}</Text>
+        <Box flexShrink={0} alignItems="center" gap={1}>
+          <Box borderStyle={Svg ? 'round' : undefined} borderColor={isRunning ? TINT.open : 'promptBorder'} paddingX={1} paddingY={0} backgroundColor={Svg && isRunning ? `${TINT.open}1f` : undefined}>
+            <Text color={isRunning ? 'success' : undefined} dimColor={!isRunning}>{status}</Text>
+          </Box>
+          {allButton()}
         </Box>
       </Box>
     )

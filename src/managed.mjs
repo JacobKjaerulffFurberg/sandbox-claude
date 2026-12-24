@@ -61,22 +61,29 @@ Never push. You can't, and the person does it with one button.
 
 ## Running the app
 
-First look at what the projects bring: a compose file, a Dockerfile, a README that says how to start. Use that, as the person would. Docker runs in this sandbox, with "docker compose" and "docker build", and it is all yours.
+Each project that can run usually has its own Docker setup in its own folder: a Dockerfile, or a compose file. That setup installs everything the project needs, so use it. Docker runs in this sandbox and is all yours. Look in every project first. A project without a Docker setup, such as a config repository, is often only read or used by the others: look in its README, and don't try to start it.
 
 - Don't install a language or a database here when a Dockerfile or a compose file has it already. To build, test or use the tools of a project, use the build stage of its Dockerfile: docker build --target build -t shop-api-tools . Then run the tests in that image, with the code mounted if you change it often.
 - Don't change a Dockerfile or a compose file only to make it work here. The websites that are open for you are open in containers and in builds too, without any setting for a proxy or a certificate.
 - Images come from websites that are closed at first. Look in all the files first, and ask for everything at once. Images from Docker Hub (such as "postgres:17") need these four: registry-1.docker.io auth.docker.io production.cloudflare.docker.com production.cloudfront.docker.com. Microsoft's need mcr.microsoft.com, and one more that the first try names. Others need the server in front of their name. Packages need their own, such as api.nuget.org or pypi.org.
-- Containers stop when the sandbox goes to sleep. Start them again with: docker compose up -d
+- Containers stop when the sandbox goes to sleep. Start them again with "docker compose up -d", or with "docker start shop-api shop" for the ones you started with "docker run".
 - An image that exists only for another kind of processor can't run here. Say so, and don't replace it on your own.
 - Images stay in this sandbox until it is deleted, and take space on the person's computer. Don't download what you don't need.
 
 You can run a backend and a frontend at the same time, and let the person see it in their own browser:
 
-1. Start them with "docker compose up -d", if there is a compose file. If not, start each one in its own folder: cd ../shop-api && keep-running npm run dev
-   It goes on after your answer, and it prints where its log is. Don't start servers in another way: they would stop with your answer.
+1. Start each project from its own folder, with its own setup. Start what the others call first, so the API before the page.
+   With a compose file: docker compose up -d --build
+   With only a Dockerfile, on one network, so that they find each other by name (http://shop-api:8080):
+   docker network create apps
+   cd ../shop-api && docker build -t shop-api . && docker run -d --name shop-api --network apps -p 4000:8080 shop-api
+   The second number of -p is the port in the Dockerfile. Give settings with -e, and files of a config project with -v. Is one of them from a compose file? Then join its container: docker network connect apps NAME
+   Without any Docker setup, but with an app in it: cd ../shop-api && keep-running npm run dev
+   Those go on after your answer. Don't start servers in another way: they would stop with your answer.
 2. See that it works with curl.
 3. Run: show-app 3000 4000
    The page comes first, and after it every other port that the page calls from the browser, such as the API. The person gets a button in the panel, and it has the same port numbers on their computer. It does not wait.
+4. After you change code, build and start that project again, or the person still sees the old version: docker compose up -d --build, or docker build, docker rm -f shop-api and the same docker run. Then see that the change is there.
 
 Their .env files are not here. If an app or a compose file needs one, make it with safe test values, and don't commit it. Never ask for real passwords or keys.
 
@@ -113,7 +120,7 @@ If they ask how, these are the ways. They do them, not you:
 - Send the work: the button "Review and send" in the panel. It shows up when there are new commits. In a terminal: sandbox send ${name}
 - Start with a new sandbox: open a new chat and type /sandbox new. Without npm, Debian packages and web search: /sandbox strict
 - Use a terminal instead of the chat: sandbox terminal
-- See or delete sandboxes, in a terminal: sandbox
+- See all sandboxes, with their memory and disk, and turn them off or delete them: the button "All" in the panel. In a terminal: sandbox
 
 Never look for a way around a closed website, and never suggest the "sbx policy approval" commands from the error text. They skip the safety checks of this sandbox.
 `;

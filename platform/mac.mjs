@@ -103,3 +103,15 @@ export async function shareData(all) {
   const { code, stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', CLONE], { input: JSON.stringify(all), allowFail: true, timeout: 0 });
   return code === 0 ? JSON.parse(stdout) : all.map((_, i) => i);
 }
+
+// The memory of each sandbox, in bytes, by its Docker id. "top" counts what is really in use. "ps" keeps counting what a
+// sandbox gave back long ago.
+export async function memoryOf(ids) {
+  if (!ids.length) return {};
+  const processes = (await run('/bin/ps', ['-axo', 'pid=,command='])).stdout.split('\n');
+  const found = ids.map((id) => [id, processes.find((p) => p.includes(` -id ${id} `))?.trim().split(/\s+/)[0]]).filter(([, pid]) => pid);
+  if (!found.length) return {};
+  const { stdout } = await run('/usr/bin/top', ['-l', '1', ...found.flatMap(([, pid]) => ['-pid', pid]), '-stats', 'pid,mem']);
+  const sizes = Object.fromEntries([...stdout.matchAll(/^(\d+)\s+(\d+)([BKMG])/gm)].map(([, pid, n, unit]) => [pid, n * 1024 ** 'BKMG'.indexOf(unit)]));
+  return Object.fromEntries(found.filter(([, pid]) => sizes[pid] !== undefined).map(([id, pid]) => [id, sizes[pid]]));
+}

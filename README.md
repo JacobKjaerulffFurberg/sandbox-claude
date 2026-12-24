@@ -142,12 +142,14 @@ If you see a message about `sbx policy approval`, don't use it. It skips the che
 |---|---|
 | `sandbox` | Start menu |
 | `sandbox terminal` | Open Claude in a sandbox |
-| `sandbox list` | Show your sandboxes and unsent work |
+| `sandbox list` | Show your sandboxes, unsent work, and the memory and disk they take |
 | `sandbox send` | Review the work and send it |
 | `sandbox permissions` | See and change what a sandbox can reach |
 | `sandbox allow NAME WEBSITE` | Let one sandbox download from one more website |
 | `sandbox block NAME WEBSITE` | Close it again |
 | `sandbox give NAME FILE` | Let a sandbox read a file or folder. With `--project`, give it a copy of another project |
+| `sandbox stop NAME` | Turn a sandbox off now, to free its memory |
+| `sandbox clean` | Remove old versions of Docker's Linux for Claude, that no sandbox uses |
 | `sandbox remove NAME` | Delete a sandbox. Asks first, and warns about unsent work |
 | `sandbox doctor` | Test that the isolation works, in about half a minute |
 | `sandbox uninstall` | Remove the tool. Keeps your sandboxes |
@@ -168,11 +170,14 @@ If you see a message about `sbx policy approval`, don't use it. It skips the che
 
 ## Your project's own Docker files
 
-There is nothing to set up for a language or a database. If your project has a `Dockerfile` or a `compose.yaml`, Claude uses that, as you would: `docker compose up` works in the sandbox, with your files as they are.
+There is nothing to set up for a language or a database. If your project has a `Dockerfile` or a `compose.yaml`, Claude uses that, as you would, with your files as they are.
+
+**Several projects don't need a shared compose file.** Each one is built and started from its own folder with its own setup, for example an API and a frontend that each have a `Dockerfile`. They can call each other, and you can open them in your browser. A project without a Docker setup, such as a config repository, is there for Claude to read and change, and for the others to use.
 
 - **You allow the websites it downloads from**, such as Docker Hub and NuGet. Containers and builds can reach what you allowed, and nothing else.
 - **Your `.env` is not in there.** Claude makes one with test values if a compose file needs it. An app that can't start without real passwords needs settings for local use.
 - **Space:** images are downloaded for each sandbox, and take the room they need on your disk, up to 60 GB per sandbox. It comes back when you delete the sandbox, not when Claude deletes an image. To choose another limit, set `DOCKER_SANDBOXES_DOCKER_SIZE`, for example to `100g`, before you make a sandbox.
+- **See it and clean up:** press **All** in the panel. It shows every sandbox, whether it is on, and its memory and disk. You can turn one off or delete it there.
 - **Memory:** a sandbox uses what its programs need, up to half of your computer's memory. All of it comes back when the sandbox stops, about 30 seconds after the last use.
 - **Doesn't work:** images that exist only for another kind of processor, such as SQL Server on a Mac with an Apple chip.
 

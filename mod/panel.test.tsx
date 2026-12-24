@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import type { Item, View } from './types'
+import type { Fleet, Item, View } from './types'
 
 const PANE = {
   plugin: 'sandbox',
@@ -89,7 +89,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     const both = [/^shop$/, /Running/, /Waiting for you \(1\)/, /^icanhazdadjoke\.com$/, /^pypi\.org/, /^deb\.debian\.org/, /, always$/, /you said no/i, /All other websites/]
     for (const words of [...both, surface === 'desktop' ? /^Your computer$/ : /mail and Chrome/]) await has(ui, words)
     // Only what needs an answer or can be switched, and the work. Nothing to start, choose or type.
-    expect((await ui.findAll({ type: 'Button' })).map((b: any) => b.key ?? b.props.key).filter((key: string) => !/ |^zoom-/.test(key))).toEqual(['send'])
+    expect((await ui.findAll({ type: 'Button' })).map((b: any) => b.key ?? b.props.key).filter((key: string) => !/ |^zoom-/.test(key))).toEqual(['fleet', 'send'])
     expect(await ui.find({ type: 'Input' })).toBe(undefined)
     expect(await ui.find({ key: 'close-shop-k3fz deb.debian.org' })).toBe(undefined)
     for (const key of ['allow-shop-k3fz icanhazdadjoke.com', 'close-shop-k3fz pypi.org', 'reopen-shop-k3fz ads.example']) {
@@ -128,7 +128,7 @@ test('the name of every button says what it is about', async ($, on) => {
   for (const { props, text } of await ui.findAll({ type: 'Button' })) {
     const label = String(props.label).toLowerCase()
     if (!props.plain) expect(label).toContain(text.toLowerCase())
-    else expect(['pypi.org', 'ads.example', 'review and send'].some(name => text.toLowerCase().startsWith(name) && label.includes(name))).toBe(true)
+    else expect(['all', 'pypi.org', 'ads.example', 'review and send'].some(name => text.toLowerCase().startsWith(name) && label.includes(name))).toBe(true)
   }
   await ui.unmount()
 })
@@ -428,6 +428,67 @@ test('a request is never hidden behind the review', async ($, on) => {
   await has(ui, /also asks for icanhazdadjoke\.com/)
   await ui.press({ key: 'review-asks' })
   await has(ui, /Waiting for you/)
+  await ui.unmount()
+})
+
+const GB = 1024 ** 3
+const many: Fleet = {
+  memory: { used: 4 * GB, total: 24 * GB }, disk: { used: 12.6e9, free: 600e9 }, shared: 2.9e9, old: { size: 7.4e9, count: 5 },
+  boxes: [
+    { name: 'blog-a1b2', isOn: false, memory: 0, disk: 0.4e9, title: 'Web', projects: ['blog'], made: '2 days ago', isMaking: false },
+    { name: 'tune-c3d4', isOn: true, memory: 3 * GB, disk: 1.8e9, title: 'Web', projects: ['tune', 'tune-api', 'tune-config'], made: '1 hour ago', isMaking: false },
+    { name: 'shop-k3fz', isOn: true, memory: null, disk: 0.6e9, title: 'Strict', projects: ['shop'], made: 'just now', isMaking: false },
+    { name: 'other', isOn: false, memory: 0, disk: 0.1e9, title: null, projects: [], made: null, isMaking: false },
+  ],
+}
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`${surface}: the overview has every sandbox with its memory and disk, and turns off, deletes and cleans up`, async ($, on) => {
+    const seen = engine(on, [some], { run: (args: string[]) => ({ exitCode: 0, stderr: '', stdout: args[0] === 'list' ? JSON.stringify(many) : 'ok' }) })
+    await begin($, seen, surface)
+    expect(commands(seen)).toEqual([]) // nothing is measured before the person asks for it
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await ui.press({ key: 'fleet' })
+    await seen.clock.advance(100)
+    for (const words of [/^All sandboxes$/, /^2 of 4 on/, /^4\.0 GB$/, /^of 24\.0 GB$/, /^12\.6 GB$/, /^600 GB still free$/, /^tune \+ 2 more$/, /^3\.0 GB$/, /^1\.8 GB$/, /^unknown$/, /open here/, /^Not made with/, /^7\.4 GB can go$/, /also asks for icanhazdadjoke\.com/]) await has(ui, words)
+    // This chat's own sandbox can't be deleted here, and one of somebody else can't be changed at all.
+    const keys = (await ui.findAll({ type: 'Button' })).map((b: any) => b.key ?? b.props.key)
+    expect(keys).toEqual(['fleet-asks', 'fleet-close', 'stop-shop-k3fz', 'stop-tune-c3d4', 'remove-tune-c3d4', 'remove-blog-a1b2', 'clean'])
+    const did = () => commands(seen).filter((c: string) => c !== 'list --panel')
+    await ui.press({ key: 'stop-tune-c3d4' })
+    await has(ui, /It is off/)
+    // Deleting asks first.
+    await ui.press({ key: 'remove-blog-a1b2' })
+    await has(ui, /^Delete it, with its chat/)
+    await ui.press({ key: 'keep-blog-a1b2' })
+    expect(did()).toEqual(['stop tune-c3d4'])
+    await ui.press({ key: 'remove-blog-a1b2' })
+    await ui.press({ key: 'sure-blog-a1b2' })
+    await ui.press({ key: 'clean' })
+    expect(did()).toEqual(['stop tune-c3d4', 'remove blog-a1b2', 'clean'])
+    // It measures again by itself, until the person goes back.
+    const before = commands(seen).length
+    await seen.clock.advance(4100)
+    expect(commands(seen).length).toBe(before + 1)
+    await ui.press({ key: 'fleet-close' })
+    await has(ui, /Waiting for you/)
+    await seen.clock.advance(4100)
+    const after = commands(seen).length
+    await seen.clock.advance(20_000)
+    expect(commands(seen).length).toBe(after)
+    await ui.unmount()
+  })
+}
+
+test('a sandbox with work that was not sent is not deleted, and the overview says why', async ($, on) => {
+  const seen = engine(on, [calm], { run: (args: string[]) => (args[0] === 'list' ? { exitCode: 0, stderr: '', stdout: JSON.stringify(many) } : { exitCode: 1, stdout: '', stderr: 'Error: blog-a1b2 has work that would be lost: 2 commits not sent. It was not deleted.' }) })
+  await begin($, seen, 'desktop')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'fleet' })
+  await seen.clock.advance(100)
+  await ui.press({ key: 'remove-blog-a1b2' })
+  await ui.press({ key: 'sure-blog-a1b2' })
+  await has(ui, /2 commits not sent/)
+  await has(ui, /^blog$/)
   await ui.unmount()
 })
 

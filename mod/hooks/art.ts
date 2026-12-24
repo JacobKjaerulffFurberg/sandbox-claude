@@ -19,6 +19,8 @@ export const ICONS = {
   folded: icon(line('M10 8l4 4-4 4')),
   unfolded: icon(line('M8 10l4 4 4-4')),
   app: icon('<rect x="3.8" y="5" width="16.4" height="14" rx="2.4" stroke="currentColor" stroke-width="1.6"/>' + line('M4 9.2h16M6.8 7.1h.01M9.2 7.1h.01')),
+  boxes: icon('<rect x="4" y="4" width="7" height="7" rx="2" stroke="currentColor" stroke-width="1.6"/><rect x="13" y="4" width="7" height="7" rx="2" stroke="currentColor" stroke-width="1.6"/><rect x="4" y="13" width="7" height="7" rx="2" stroke="currentColor" stroke-width="1.6"/><rect x="13" y="13" width="7" height="7" rx="2" stroke="currentColor" stroke-width="1.6"/>'),
+  sweep: icon(line('M5 7h14M9.5 7V5.2A1.2 1.2 0 0 1 10.7 4h2.6a1.2 1.2 0 0 1 1.2 1.2V7M7 7l.8 11.2A2 2 0 0 0 9.8 20h4.4a2 2 0 0 0 2-1.8L17 7M10.3 10.5v6M13.7 10.5v6')),
   lock: icon('<rect x="5" y="10.5" width="14" height="9.5" rx="2.2" stroke="currentColor" stroke-width="1.6"/>' + line('M8 10.5V8a4 4 0 0 1 8 0v2.5')),
 }
 
@@ -51,6 +53,14 @@ export const spark = (size: number) =>
 
 export const toggle = (isOn: boolean) =>
   svg(34, 20, `<rect width="34" height="20" rx="10" fill="${isOn ? TINT.open : TINT.closed}" fill-opacity="${isOn ? 1 : 0.45}"/><circle cx="${isOn ? 24 : 10}" cy="10" r="7.5" fill="#fff"/>`)
+
+// A ring that fills up. "part" is from 0 to 1.
+export function dial(part: number, tint: string, size: number) {
+  const round = 2 * Math.PI * 24
+  const full = Math.min(1, Math.max(part > 0 ? 0.015 : 0, part)) * round
+  return svg(60, 60, `<circle cx="30" cy="30" r="24" stroke="${tint}" stroke-opacity=".18" stroke-width="7"/>` + (full ? `<circle cx="30" cy="30" r="24" stroke="${tint}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${full.toFixed(1)} ${round.toFixed(1)}" transform="rotate(-90 30 30)"/>` : '') +
+    `<text x="30" y="30" dy=".35em" text-anchor="middle" font-weight="600" font-size="13" fill="currentColor">${part > 0 && part < 0.01 ? '&lt;1' : Math.round(part * 100)}%</text>`).replace('width="60" height="60"', `width="${size}" height="${size}"`)
+}
 
 export type Wire = { kind: Kind; y: number }
 // The lines from the sandbox to every place, in a drawing that is stretched to the height of the list beside it.

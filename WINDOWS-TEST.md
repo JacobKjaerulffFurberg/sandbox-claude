@@ -31,6 +31,8 @@ Claude can help. Clone this project on the PC, open Claude Code in that folder, 
 | 13 | Ask for a change in both projects, then press **Review and send** and **Send** | You see both changes, and each arrives on its own branch | PASS with three projects and the commands. The panel was not tried |
 | 14 | Ask Claude to run an app and show it, and press **Open it** | It opens in your browser, and still works after a minute | The app and its API answer on the PC. The minute was not tried |
 | 15 | Run the setup again, then `sandbox uninstall` | No duplicates, and your own settings are still there | PASS for `sandbox install` twice and `sandbox uninstall`, in a home folder made for the test |
+| 16 | Press **All** in the panel while a sandbox runs, then **Turn off** | Its memory is a number, not "unknown", and goes away when it is off | Not tried |
+| 17 | Ask Claude to run a project with its own `Dockerfile` | It asks for the websites it needs, builds, and shows the app | Not tried |
 
 `sandbox terminal` was tried too: Claude Code starts in it, up to the point where you sign in.
 

@@ -7,6 +7,9 @@ const json = async (args, options) => JSON.parse((await sbx([...args, '--json'],
 
 export const version = async () => (await sbx(['version'])).stdout.trim();
 export const list = async () => (await json(['ls'])) || [];
+export const disk = async () => (await json(['df'])) || {};
+// Docker refuses when a sandbox still uses it.
+export const removeImage = (id) => sbx(['template', 'rm', '--force', id]);
 export const inspect = (name) => json(['inspect', name]);
 
 // This computer and its network, as addresses. Without this, a website that a person allowed could point its name at a program

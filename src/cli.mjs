@@ -8,7 +8,7 @@ import { create } from './commands/create.mjs';
 import { terminal } from './commands/terminal.mjs';
 import { talk } from './commands/talk.mjs';
 import { watch } from './commands/watch.mjs';
-import { list } from './commands/list.mjs';
+import { cleanUp, list, stop } from './commands/list.mjs';
 import { send } from './commands/send.mjs';
 import { allow, block, give, permissions } from './commands/permissions.mjs';
 import { remove } from './commands/remove.mjs';
@@ -36,7 +36,7 @@ const COMMANDS = {
     help: ['--profile NAME  web (default) or strict', '--json          Print the details as JSON'],
     examples: ['sandbox create ~/code/my-app'],
   },
-  list: { run: list, max: 0, usage: '', about: 'Show your sandboxes and any work that is not sent.', options: JSON_FLAG, help: ['--json          Print as JSON'], examples: ['sandbox list'] },
+  list: { run: list, max: 0, usage: '', about: 'Show your sandboxes, any work that is not sent, and what they take of your memory and disk.', options: { ...JSON_FLAG, panel: { type: 'boolean' } }, help: ['--json          Print as JSON'], examples: ['sandbox list'] },
   send: {
     run: send, max: 1, usage: '[sandbox]',
     about: 'Review the work of all projects in it, push it to its own branch, and open pull requests.',
@@ -65,6 +65,8 @@ const COMMANDS = {
     examples: ['sandbox give my-app-k3fz ~/Desktop/plan.png', 'sandbox give my-app-k3fz ~/code/my-api --project'],
   },
   remove: { run: remove, max: 1, usage: '<sandbox>', about: 'Delete a sandbox. Stops if there is work you have not sent.', options: {}, help: [], examples: ['sandbox remove my-app-k3fz'] },
+  stop: { run: stop, max: 1, usage: '<sandbox>', about: 'Turn a sandbox off now, to free its memory. Nothing in it is lost.', options: {}, help: [], examples: ['sandbox stop my-app-k3fz'] },
+  clean: { run: cleanUp, max: 0, usage: '', about: "Remove old versions of Docker's Linux for Claude, that no sandbox uses.", options: {}, help: [], examples: ['sandbox clean'] },
   doctor: { run: doctor, max: 0, usage: '', about: 'Test that the isolation works on this computer.', options: { quick: { type: 'boolean' }, details: { type: 'boolean' } }, help: ['--quick         Check the setup only, without making sandboxes', '--details       Show the evidence for every test'], examples: ['sandbox doctor'] },
   setup: {
     run: setup, max: 0, usage: '',
