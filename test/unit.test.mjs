@@ -16,7 +16,7 @@ const { clean, cleanBlock, wrap, closest, ago } = await import('../src/text.mjs'
 const { NAME, newName, slug, stagingPath, saveSandbox, loadState, findSandbox, forgetSandbox, updateState } = await import('../src/state.mjs');
 const { parseHost, getProfile, DEFAULT_PROFILES } = await import('../src/profiles.mjs');
 const { stripCredentials, branchProblem, serverPage } = await import('../src/git.mjs');
-const { canHideCode, riskOf, looksSecret } = await import('../src/risky.mjs');
+const { canHideCode, holdsLogin, mayHoldLogin, riskOf, looksSecret } = await import('../src/risky.mjs');
 const { guide, managedSettings, ACCOUNT_TOOLS, APP_TOOLS } = await import('../src/managed.mjs');
 const { findProject, inspectRepo, rememberTogether, usedTogether } = await import('../src/projects.mjs');
 const { describeApp, portsIn } = await import('../src/apps.mjs');
@@ -145,11 +145,16 @@ test('a new sandbox offers the projects of the last time, if they are still ther
 });
 
 test('risky and secret-looking files are recognised', () => {
-  for (const f of ['.github/workflows/ci.yml', 'package.json', 'web/package.json', 'package-lock.json', 'Makefile', 'src/App.csproj', 'Directory.Build.props', 'x.targets', '.vscode/tasks.json', '.claude/settings.json', '.mcp.json', '.husky/pre-commit', '.gitmodules', 'run.sh', 'Setup.PS1', 'CLAUDE.md', 'Dockerfile', '.gitlab-ci.yml', 'project.godot', 'addons/x/tool.gd']) assert.ok(riskOf(f), f);
-  for (const f of ['src/index.js', 'README.md', 'docs/package.json.md', 'makefile.txt']) assert.equal(riskOf(f), null, f);
+  for (const f of ['.github/workflows/ci.yml', 'package.json', 'web/package.json', 'package-lock.json', 'Makefile', 'src/App.csproj', 'Directory.Build.props', 'x.targets', '.vscode/tasks.json', '.claude/settings.json', '.mcp.json', '.husky/pre-commit', '.gitmodules', 'run.sh', 'Setup.PS1', 'CLAUDE.md', 'Dockerfile', '.gitlab-ci.yml', 'project.godot', 'addons/x/tool.gd',
+    'build/azure-pipelines.yml', 'pipelines/deploy.yml', '.gitlab/ci/build.yml', 'ci/Jenkinsfile', 'webpack.config.js', 'web/angular.json', 'Directory.Build.rsp', '.config/dotnet-tools.json', 'main.tf', 'helm/api/values.yaml', 'src/Properties/launchSettings.json']) assert.ok(riskOf(f), f);
+  for (const f of ['src/index.js', 'README.md', 'docs/package.json.md', 'makefile.txt', 'src/app/pipeline.service.ts', 'src/config.ts', 'src/city/list.json']) assert.equal(riskOf(f), null, f);
   assert.ok(canHideCode('src/pay.js') && canHideCode('tool') && !canHideCode('art/hero.PNG'));
-  for (const f of ['.env', 'api/.env.production', 'key.pem', 'id_ed25519', 'secrets.yaml']) assert.ok(looksSecret(f), f);
-  for (const f of ['.env.example', '.env.sample', 'src/env.ts', 'keyboard.js']) assert.ok(!looksSecret(f), f);
+  for (const f of ['.env', 'api/.env.production', 'key.pem', 'id_ed25519', 'secrets.yaml', 'latest.pem', 'my-test.pem', 'example.key', '.vault-token', '.pypirc', '.m2/settings.xml', 'credentials.tfrc.json', 'prod.tfvars', '.zsh_history', 'latest.env/.env']) assert.ok(looksSecret(f), f);
+  for (const f of ['.env.example', '.env.sample', 'src/env.ts', 'keyboard.js', 'secrets.example.json', 'settings.xml', 'example.tfvars']) assert.ok(!looksSecret(f), f);
+  // Settings that may or may not hold a sign-in: what is in them decides.
+  for (const f of ['.npmrc', 'web/NuGet.Config', 'src/appsettings.Development.json', 'gradle.properties']) assert.ok(mayHoldLogin(f), f);
+  for (const text of ['//npm.acme.com/:_authToken=npm_abc123', '<add key="ClearTextPassword" value="hunter22" />', '"Default": "Server=db;User Id=sa;Password=Str0ng!"', '"ApiKey": "abcd1234"', 'index-url = https://me:s3cret@pypi.acme.com/simple']) assert.ok(holdsLogin(text), text);
+  for (const text of ['registry=https://registry.npmjs.org/', '//npm.acme.com/:_authToken=${NPM_TOKEN}', '<add key="ClearTextPassword" value="%NUGET_PASSWORD%" />', '<add key="nuget.org" value="https://api.nuget.org/v3/index.json" />', '"Password": ""', '"UseToken": true', '"Url": "http://localhost:5000/a@b"']) assert.ok(!holdsLogin(text), text);
 });
 
 test('managed settings: quiet inside the VM, no tools on the real computer', () => {
@@ -422,14 +427,15 @@ test('a folder never brings the keys and passwords in it, on any computer', asyn
   const name = 'keys-ab23';
   fs.mkdirSync(path.join(stagingPath(name), '.git'), { recursive: true });
   const top = path.join(temp, 'with keys');
-  const secret = ['.env', 'id_rsa', 'secrets.json', 'sub/.netrc', 'sub/server.key', '.ssh/config'];
+  const secret = ['.env', 'id_rsa', 'secrets.json', 'sub/.netrc', 'sub/server.key', '.ssh/config', 'latest.pem', '.vault-token', 'sub/.npmrc'];
   for (const file of ['notes.txt', 'sub/plan.txt', ...secret]) {
     fs.mkdirSync(path.dirname(path.join(top, file)), { recursive: true });
-    fs.writeFileSync(path.join(top, file), 'x');
+    fs.writeFileSync(path.join(top, file), file === 'sub/.npmrc' ? '_authToken=abcdef' : 'x');
   }
+  fs.writeFileSync(path.join(top, '.npmrc'), 'save-exact=true'); // nothing secret in this one
   const gave = await giveIn(name, { repoPath: '/elsewhere' }, top);
   const there = fs.readdirSync(path.join(stagingPath(name), '.given', 'with keys'), { recursive: true }).map((file) => file.split(path.sep).join('/'));
-  assert.deepEqual(there.sort(), ['notes.txt', 'sub', 'sub/plan.txt']);
+  assert.deepEqual(there.sort(), ['.npmrc', 'notes.txt', 'sub', 'sub/plan.txt']);
   assert.equal(gave.left.flatMap((l) => l.files).length, secret.length);
 });
 
@@ -583,11 +589,12 @@ import json, runpy, sys
 m = runpy.run_path(sys.argv[1])
 m["start"].__globals__["java_list"] = lambda: "/list"
 m["change"](sys.argv[2], m["start"])
+print(json.dumps([[k for k in m["additions"](True, b) if k.lower() == "http_proxy"] + ["-Dhttp.proxyHost" in m["additions"](True, b)["JAVA_TOOL_OPTIONS"]] for b in (True, False)]))
 print(json.dumps([m["command_of"](a)[0] for a in (["--root", "create", "exec", "x"], ["--systemd-cgroup", "--log=x", "create", "run"], ["--version"], [])]))
 print(m["value_of"](["--bundle=/a"], "--bundle"), m["value_of"](["-p", "/b", "id"], "--process", "-p"))`;
   const r = spawnSync(PYTHON, ['-c', code, fileURLToPath(new URL('../src/vm/runc.py', import.meta.url)), file], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(r.stdout.trim().split(/\r?\n/), ['["exec", "create", null, null]', '/a /b']);
+  assert.deepEqual(r.stdout.trim().split(/\r?\n/), ['[["HTTP_PROXY", "http_proxy", true], [false]]', '["exec", "create", null, null]', '/a /b']);
   const spec = JSON.parse(fs.readFileSync(file, 'utf8'));
   const now = Object.fromEntries(spec.process.env.map((e) => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)]));
   assert.equal(now.NO_PROXY, 'mine');
@@ -617,4 +624,29 @@ test('old images are only the ones Docker made for Claude, that nothing uses, an
   assert.deepEqual(sortImages(all).old.map((i) => i.id), ['oldest']);
   assert.equal(sortImages(all).size, 5400);
   assert.deepEqual([sizeWords(0), sizeWords(5), sizeWords(412e6), sizeWords(12.6e9), sizeWords(563e9), memoryWords(24 * 1024 ** 3)], ['0 MB', 'under 1 MB', '412 MB', '12.6 GB', '563 GB', '24.0 GB']);
+});
+
+test("commits get the person's own name, and the review knows which of their own checks do not run", async () => {
+  const { authorOf, inspectRepo, NOBODY, ownChecks } = await import('../src/projects.mjs');
+  const { folder } = await throwawayRepo(path.join(temp, 'own-name'));
+  const set = (key, value) => git(folder, ['config', key, value]);
+  await set('user.name', 'Ada Lovelace');
+  await set('user.email', 'ada@acme.example');
+  assert.deepEqual(await authorOf(folder), { name: 'Ada Lovelace', email: 'ada@acme.example' });
+  await set('user.email', '--global');
+  assert.deepEqual(await authorOf(folder), NOBODY);
+  assert.deepEqual(await ownChecks(folder), []);
+  const hook = (file, text) => { fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true }); fs.writeFileSync(path.join(folder, file), text, { mode: 0o755 }); };
+  hook('.git/hooks/pre-push', '#!/bin/sh\ncommand -v git-lfs || exit 2\ngit lfs pre-push "$@"\n');
+  assert.deepEqual(await ownChecks(folder), []);
+  hook('.git/hooks/pre-push', '#!/bin/sh\nfind-secrets\n');
+  assert.deepEqual(await ownChecks(folder), ['pre-push']);
+  hook('.husky/pre-commit', 'npm test\n');
+  await set('core.hooksPath', '.husky/_');
+  assert.deepEqual(await ownChecks(folder), ['pre-commit']);
+  // A password that was committed is told before the project is copied.
+  fs.writeFileSync(path.join(folder, 'NuGet.Config'), '<add key="ClearTextPassword" value="made-up-1" />');
+  await git(folder, ['add', 'NuGet.Config']);
+  await git(folder, ['-c', 'user.name=T', '-c', 'user.email=t@localhost.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'x']);
+  assert.deepEqual((await inspectRepo(folder)).secrets, ['NuGet.Config']);
 });

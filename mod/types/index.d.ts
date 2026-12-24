@@ -43,6 +43,9 @@ export type Item = {
   goal: { kind: 'server' | 'project'; where: string; base: string | null }
   isUpdate: boolean
   baseToo: boolean
+  // The person's own Git checks that do not run on this work, and whether the commits are without their name.
+  skipped?: string[]
+  isNameless?: boolean
   // The title and what the whole change is, the same in every project, and what changed in this one.
   title: string
   text: string

@@ -60,8 +60,8 @@ const PREPARE = `
 set -e
 test "$(git -C "$WORKSPACE_DIR" rev-parse --show-toplevel)" = "$WORKSPACE_DIR"
 cd "$WORKSPACE_DIR"
-git config user.name 'Claude (sandbox)'
-git config user.email 'sandbox@localhost.invalid'
+git config user.name "$3"
+git config user.email "$4"
 git switch --quiet --create "$1"
 test "$(git rev-parse HEAD)" = "$2"
 printf '%s' "$WORKSPACE_DIR"
@@ -163,7 +163,7 @@ export async function createSandbox(input, { profileName = 'web', quiet = false,
     }
 
     const vmPath = await step('Set up Claude inside it', async () => {
-      const found = (await sbx.script(name, PREPARE, [branch, repo.commit])).stdout.split('\n').at(-1);
+      const found = (await sbx.script(name, PREPARE, [branch, repo.commit, repo.author.name, repo.author.email])).stdout.split('\n').at(-1);
       if (!path.posix.isAbsolute(found.replace(/^[A-Za-z]:/, ''))) throw new Error('The project folder in the sandbox was not found.');
       await teachClaude(name, { repoName: repo.repoName, vmPath: found, sites }, profile);
       return found;

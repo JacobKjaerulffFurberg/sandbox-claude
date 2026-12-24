@@ -6,7 +6,7 @@ import { run } from './proc.mjs';
 import { getTools, tool } from './config.mjs';
 import { branchProblem, git, gitList, gitOk, gitText, serverPage, stripCredentials } from './git.mjs';
 import { loadState, updateState } from './state.mjs';
-import { loose, projectsOf, saveProject } from './projects.mjs';
+import { loose, NOBODY, ownChecks, projectsOf, saveProject } from './projects.mjs';
 import { unsentWork } from './work.mjs';
 import { canHideCode, looksSecret, riskOf } from './risky.mjs';
 import { clean, cleanBlock, plural } from './text.mjs';
@@ -73,7 +73,7 @@ async function lookAt(project, work) {
   let start = project.baseCommit;
   for (const sent of project.sentCommits || []) if (await gitOk(cwd, ['merge-base', '--is-ancestor', sent, work.tip])) start = sent;
   const range = `${start}..${work.tip}`;
-  const [commits, numbers, log, raw, patch, body] = await Promise.all([
+  const [commits, numbers, log, raw, patch, body, authors] = await Promise.all([
     gitList(cwd, ['log', '-z', '--no-show-signature', '--format=%h  %s', range]),
     gitList(cwd, ['diff', ...DIFF, '--numstat', '-z', range]),
     // Also look at files that were added and removed again: those commits are pushed too.
@@ -81,6 +81,7 @@ async function lookAt(project, work) {
     gitText(cwd, ['diff', ...DIFF, '--raw', range]),
     git(cwd, ['diff', ...DIFF, '--patch', range]),
     gitText(cwd, ['log', '-1', '--no-show-signature', '--format=%b', work.tip]),
+    gitList(cwd, ['log', '-z', '--no-show-signature', '--format=%ae', range]),
   ]);
   const touched = [...new Set(log.map((f) => f.replace(/^\n/, '')))].filter(Boolean);
   const parts = cleanBlock(patch.stdout).split(/^(?=diff --git )/m).filter(Boolean);
@@ -97,6 +98,7 @@ async function lookAt(project, work) {
   const links = raw.split('\n').filter((l) => /^:\d+ (?:120000|160000) /.test(l)).map((l) => l.split('\t').at(-1));
   return {
     start,
+    isNameless: authors.includes(NOBODY.email),
     commits: commits.map(clean),
     text: commits.length === 1 ? cleanBlock(body) : '',
     files,
@@ -129,7 +131,7 @@ export async function review(name, box, { branch } = {}) {
     const work = await newWork(name, project);
     hasSent ||= work.hasSent;
     if (!work.fresh.length) return [];
-    const goal = await goalOf(name, project);
+    const [goal, skipped] = await Promise.all([goalOf(name, project), ownChecks(project.repoPath).catch(() => [])]);
     return Promise.all(work.fresh.map(async (one) => {
       // The sandbox chose this name. With "claude/" in front it can't be a branch that others use, such as "staging".
       const target = branch || (one.name.startsWith('claude/') ? one.name : `claude/${one.name}`);
@@ -154,6 +156,7 @@ export async function review(name, box, { branch } = {}) {
         text: calm(said.text || seen.text),
         about: calm([project.repoName, project.as, project.vmPath.split('/').at(-1)].map((one) => said.about.get(loose(one))).find(Boolean) ?? ''),
         list,
+        skipped,
         problem: goal.problem
           ? { what: goal.problem, next: `Try it in a terminal, where you can sign in: sandbox send ${name}` }
           : isRewritten

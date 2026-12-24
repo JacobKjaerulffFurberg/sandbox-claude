@@ -143,6 +143,8 @@ export function drawReview(review: Review, { ui, isDesktop, button, keys, change
             {!isLong && one.files.length > FILES && <Text dimColor>{`and ${one.files.length - FILES} more files. In a terminal: sandbox send ${review.name}`}</Text>}
           </Box>
         )}
+        {!isOff && !!one.skipped?.length && <Text color="warning" wrap="wrap">{`Your own Git checks here (${one.skipped.join(' and ')}) do not run on work from a sandbox. If one of them looks for passwords, run that yourself first.`}</Text>}
+        {!isOff && one.isNameless && <Text dimColor wrap="wrap">These commits are by "Claude (sandbox)", because Git did not know your name when this copy was made. Some company servers refuse that. Set user.name and user.email in Git, and use a new sandbox.</Text>}
         {!isOff && one.baseToo && <Text dimColor wrap="wrap">Your own latest commit may not be on the server yet. Then it is sent too.</Text>}
       </Box>
     )

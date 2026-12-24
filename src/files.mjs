@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { looksSecret } from './risky.mjs';
+import { holdsLogin, looksSecret, mayHoldLogin } from './risky.mjs';
 import { paths, realPath as real } from './paths.mjs';
 import { stagingPath } from './state.mjs';
 import { clean, plural } from './text.mjs';
@@ -29,6 +29,16 @@ export function isPrivate(file, sign = path.sep) {
   const parts = file.split(sign);
   const plain = parts.join('/');
   return looksSecret(plain) || KEPT.test(plain) || parts.some((part) => PRIVATE.has(part.toLowerCase()));
+}
+// Settings such as .npmrc: kept out if there is a password or token in them, or if that can't be seen.
+function hidesLogin(file) {
+  if (!mayHoldLogin(file.split(path.sep).join('/'))) return false;
+  try {
+    const found = fs.statSync(file);
+    return found.isFile() && (found.size > 1e6 || holdsLogin(fs.readFileSync(file, 'utf8')));
+  } catch {
+    return true;
+  }
 }
 // Folders of programs, right in the home folder. They are left out of it, and can be asked for by name.
 const ofPrograms = (name) => name.startsWith('.') || ['library', 'appdata'].includes(name.toLowerCase());
@@ -66,7 +76,7 @@ export const nameOf = (file) => (file === home() ? '~ (your home folder)' : clea
 // Why a file is never given, in plain words. Null if it can be.
 export function whyNot(file) {
   if (file !== home() && inside(home(), file)) return 'That is more than your own files. Claude can ask for your home folder: ~';
-  return isPrivate(file) ? 'It looks like it holds a password or a key.' : null;
+  return isPrivate(file) || hidesLogin(file) ? 'It looks like it holds a password or a key.' : null;
 }
 
 // What a person should know before they say yes. Null if there is nothing special about it.
@@ -79,7 +89,7 @@ export function warningFor(file, box) {
 
 const size = (bytes) => (bytes < 1000 ? plural(bytes, 'byte') : bytes < 1e6 ? `${Math.round(bytes / 1000)} KB` : bytes < 1e9 ? `${(bytes / 1e6).toFixed(1)} MB` : `${(bytes / 1e9).toFixed(1)} GB`);
 
-// What the panel says about a path that Claude asks for. It looks at the file itself, never at what is in it.
+// What the panel says about a path that Claude asks for. It looks at the file itself, and only in settings such as .npmrc at what is in it.
 export function describe(asked, box) {
   const file = lookUp(asked, box);
   const shown = nameOf(file);
@@ -103,7 +113,7 @@ async function plan(top) {
     const near = path.relative(top, one);
     const name = path.basename(one);
     if (one === own || (isHome && path.dirname(one) === top && ofPrograms(name))) return left.programs.push(near), false;
-    if (one !== top && (found.isSymbolicLink() || isPrivate(one))) return left.secret.push(near), false;
+    if (one !== top && (found.isSymbolicLink() || isPrivate(one) || hidesLogin(one))) return left.secret.push(near), false;
     const item = { from: one, to: path.relative(path.dirname(top), one), size: found.size, disk: found.dev, isFolder: found.isDirectory() };
     if (!item.isFolder) {
       if (!found.isFile()) return false;

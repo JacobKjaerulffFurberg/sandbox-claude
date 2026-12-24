@@ -43,15 +43,17 @@ def java_list():
     return JAVA_TRUSTED
 
 
-def additions(has_java):
+# A build needs the network for everything. A running container gets it for https only: a call to http:// is nearly always
+# meant for itself or for another container, and small images such as Alpine send even "localhost" to a proxy.
+def additions(has_java, is_build=False):
     names = own_names()
     proxy, skip = f"http://{HOST}:{PORT}", ",".join(names)
     add = {k: INSIDE for k in ("SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "PIP_CERT", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO", "CARGO_HTTP_CAINFO")}
-    add |= {k: proxy for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")}
+    add |= {k: proxy for k in ("HTTPS_PROXY", "https_proxy", *(("HTTP_PROXY", "http_proxy") if is_build else ()))}
     add |= {"NO_PROXY": skip, "no_proxy": skip, "NODE_USE_ENV_PROXY": "1"}
     add["NUGET_CERT_REVOCATION_MODE"] = "offline"  # else .NET tries several more websites, and goes on without them
     if has_java:
-        options = [f"-D{s}.proxy{k}={v}" for s in ("http", "https") for k, v in (("Host", HOST), ("Port", PORT))]
+        options = [f"-D{s}.proxy{k}={v}" for s in (("http", "https") if is_build else ("https",)) for k, v in (("Host", HOST), ("Port", PORT))]
         options += [f"-Dhttp.nonProxyHosts={'|'.join(names)}", f"-Djavax.net.ssl.trustStore={JAVA_INSIDE}", "-Djavax.net.ssl.trustStoreType=PKCS12", "-Djavax.net.ssl.trustStorePassword=changeit"]
         add["JAVA_TOOL_OPTIONS"] = " ".join(options)
         # Maven looks at the proxy of Java only when it is told to.
@@ -75,13 +77,13 @@ def add_env(process, add):
     process["env"] = [f"{k}={v}" for k, v in {**add, **env}.items()]
 
 
-def start(spec):
+def start(spec, is_build=False):
     mounts = [(TRUSTED, INSIDE)]
     try:
         mounts.append((java_list(), JAVA_INSIDE))
     except (OSError, subprocess.SubprocessError):
         pass
-    add_env(spec["process"], additions(len(mounts) > 1))
+    add_env(spec["process"], additions(len(mounts) > 1, is_build))
     spec["mounts"] = (spec.get("mounts") or []) + [{"destination": to, "type": "bind", "source": of, "options": ["bind", "ro"]} for of, to in mounts]
 
 
@@ -107,7 +109,8 @@ def main():
     try:
         command, rest = command_of(args)
         if command in ("create", "run"):
-            change(os.path.join(value_of(rest, "--bundle", "-b") or ".", "config.json"), start)
+            bundle = value_of(rest, "--bundle", "-b") or "."
+            change(os.path.join(bundle, "config.json"), lambda spec: start(spec, "buildkit" in os.path.abspath(bundle)))
         elif command == "exec" and value_of(rest, "--process", "-p"):
             change(value_of(rest, "--process", "-p"), lambda process: add_env(process, additions(os.path.exists(JAVA_TRUSTED))))
     except Exception as error:  # a container without internet is better than no container

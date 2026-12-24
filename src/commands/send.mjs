@@ -29,6 +29,8 @@ async function showDiff(text) {
   });
 }
 
+const skippedWords = (hooks) => `Your own Git checks here (${hooks.join(' and ')}) do not run on work from a sandbox.`;
+const NAMELESS = 'These commits are by "Claude (sandbox)", because Git did not know your name when this copy was made. Some company servers refuse that. Set user.name and user.email in Git, and use a new sandbox.';
 const placeOf = (item) => (item.goal.kind === 'server' ? item.goal.where : `Your project on this computer, ${item.goal.where}`);
 
 function show(item) {
@@ -47,6 +49,8 @@ function show(item) {
   ui.fields([['To', placeOf(item)], ['Branch', `${item.branch}${item.isUpdate ? ' (updates what you sent before)' : ''}`], ...(item.goal.kind === 'server' ? [['Title', item.title]] : [])]);
   if (item.goal.kind === 'project') ui.para('This project has no server such as GitHub, so the work is saved as a new branch in it. Your files do not change.', '  ');
   if (item.baseToo) ui.warn('Your own latest commit was not on the server when this copy was made. If it still isn\'t, it will be sent too.');
+  if (item.skipped.length) ui.warn(`${skippedWords(item.skipped)} If one of them looks for passwords, run that yourself first.`);
+  if (item.isNameless) ui.para(NAMELESS, '  ');
   if (item.problem) ui.problem(new UserError(item.problem.what, { next: item.problem.next }));
 }
 

@@ -64,6 +64,7 @@ Each sandbox is a microVM from Docker Sandboxes, with its own Linux kernel. The 
 
 - **Nothing is 100% safe.** A flaw in the VM software could break the isolation.
 - **Any allowed website can leak data.** "Download only" blocks uploads, but data can still be hidden in web addresses, and nothing limits how often. The strict profile allows no extra sites.
+- **Claude's own address is always open, also for uploads.** Claude can't work without it. We don't know if a bad program could use somebody else's Claude key there, to send your code to their account. We have not tested it.
 - **A request can be a trick.** Claude, or something that took it over, chooses the website or file it asks for. Allow only websites you know, and give only files it needs. What you give can leave through any website that is open.
 - **Code and prompts are still sent to Anthropic.** That is how Claude works. In the web profile, Claude's web search also runs through Anthropic.
 - **Programs in the sandbox can use your Claude account.** Docker's network adds your login to everything sent to `api.anthropic.com`, so any program in the VM can use your plan and read your account profile, also without having the login itself. Claude's own tools for this, such as starting a Claude in the cloud, are turned off, and so is web search in the strict profile. But those are settings inside the VM, so they are only a second layer.
@@ -72,11 +73,13 @@ Each sandbox is a microVM from Docker Sandboxes, with its own Linux kernel. The 
 - **A normal Claude chat is not a sandbox.** Only a chat where the panel says **● In the sandbox** is. The line above the text box says it too.
 - **What Claude writes in the chat comes from the sandbox.** A hijacked sandbox can write anything there, also to trick you. Read a command before you run it on your own computer.
 - **`/login` in a sandbox may put a Claude login in the VM.** Someone who takes over the VM can act as you in Claude with it. To end it, sign out of all sessions in your account settings on claude.ai. Without `/login`, the VM only holds placeholders.
-- **Committed secrets are visible.** You get a warning about file names that look like secrets. It can't find every secret.
+- **Committed secrets are visible.** You get a warning about file names that look like secrets, and about settings such as `NuGet.Config` with a password in them. It can't find every secret.
+- **Your own Git checks don't run on this work.** A sandbox could change what they do, so `pre-commit` and `pre-push` are skipped, also one that looks for passwords. The review says so if a project has them. A check on the server still works, and is the better place for it.
+- **Commits have your name, and no signature.** The name and email come from your Git settings, so programs in the sandbox can read them. A server that only takes signed commits refuses the work.
 - **Code from a sandbox is not safe to run until you have read it.** A pushed branch can also run in CI before anyone reviews it.
 - **An allowed website can find out if something listens on a port of your computer.** For that, its owner has to point its name at your computer. No data goes in or out: Docker looks who is there first, and then closes the connection.
 - **Docker's own rules have limits.** Docker warns that a blocked site that shares an IP address with an allowed site can be reached in some cases.
-- **Containers can reach what the sandbox can reach.** Docker in the sandbox belongs to the sandbox, not to your computer. Its containers and builds use the same websites, under the same rules: a closed website stays closed, and "downloads only" blocks uploads there too.
+- **Containers can reach what the sandbox can reach.** Docker in the sandbox belongs to the sandbox, not to your computer. Its containers and builds use the same websites, under the same rules: a closed website stays closed, and "downloads only" blocks uploads there too. A running container gets this for `https` only.
 - **It is opt-in.** It doesn't stop anyone from running Claude Code directly on their computer.
 
 ## Rules to follow

@@ -459,6 +459,9 @@ try {
   await test('A19', 'Claude works on several projects at once, and one press sends them all', async (ok) => {
     const [api, config] = [await project('shop-api'), await project('Shop_Config')];
     await git(config.folder, ['remote', 'remove', 'origin']); // this one has no server
+    await git(api.folder, ['config', 'user.name', 'Ada Lovelace']);
+    await git(api.folder, ['config', 'user.email', 'ada@acme.example']);
+    fs.writeFileSync(path.join(api.folder, '.git', 'hooks', 'pre-push'), '#!/bin/sh\necho my own check >&2; exit 1\n', { mode: 0o755 });
     fs.writeFileSync(path.join(api.folder, 'draft.txt'), 'not committed');
     const panel = async () => JSON.parse((await cli(['watch', p.folder, '--once'])).stdout);
     const asking = sbx.script(strict.name, 'ask-for-project shop-api "shop config" nowhere-at-all', [], { allowFail: true });
@@ -486,6 +489,9 @@ try {
     const { items, left } = await review();
     ok(items.map((i) => `${i.project} ${i.branch} ${i.goal.kind} ${i.goal.base} ${i.title}`).sort().join() === 'Shop_Config claude/genres project null Add genres,shop claude/genres server main Add genres,shop-api claude/genres server main Add genres', 'the review is wrong', JSON.stringify(items));
     ok(left.join() === 'shop-api: 1 uncommitted file' && items.every((i) => i.files.length === 1 && i.files[0].diff.includes('+genre') && /^Songs have a genre/.test(i.text) && i.about === { shop: 'Shows it', 'shop-api': 'Sends it', Shop_Config: 'Turns it on' }[i.project] && !/@\w/.test(i.text)), 'the review does not say everything', JSON.stringify({ items, left }));
+    const theirs = items.find((i) => i.project === 'shop-api');
+    ok(theirs.skipped.join() === 'pre-push' && !theirs.isNameless && !items.find((i) => i.project === 'shop').skipped.length, 'the review does not say which checks are skipped, or whose commits these are', JSON.stringify(items));
+    ok((await gitText(null, ['-C', path.join(root, 'repos', strict.name, '.projects', 'shop-api'), 'log', '-1', '--format=%an %ae', theirs.tip])) === 'Ada Lovelace ada@acme.example', "the commits do not have the person's name");
     await inside(strict.name, 'echo sneaky > late.txt && git add late.txt && git commit -q -m "After the review"');
     const sent = JSON.parse((await cli(['send', strict.name, ...items.map((i) => `--tip=${i.tip}`)])).stdout).results;
     ok(sent.length === 3 && !sent.some((r) => r.problem), 'not everything was sent', JSON.stringify(sent));
@@ -516,6 +522,12 @@ require('http').createServer(async (q, r) => r.end(q.url !== '/all' ? process.en
     const got = (await inside(strict.name, 'curl -s --noproxy "*" --retry 9 --retry-delay 1 --retry-all-errors http://localhost:18080/all')).stdout.trim();
     ok(got === JSON.stringify(['hello from the api', '{', 403, 403]), 'containers can reach too little, or too much', got);
     ok((await inside(strict.name, 'docker compose -f try/compose.yaml exec -T page node -e "fetch(\'https://registry.npmjs.org/left-pad\').then((r) => console.log(r.status))"')).stdout.trim() === '200', 'a command in a running container has no network');
+    // Small images send even "localhost" to a proxy, and a container can start after the one that calls it.
+    const small = (await inside(strict.name, `cd try && docker run -d --name own --network try_default --health-interval 1s --health-cmd "wget -q -O- http://localhost:80/" -e "SAYS=late one" try-page >/dev/null
+      for i in $(seq 20); do [ "$(docker inspect -f '{{.State.Health.Status}}' own)" = healthy ] && break; sleep .5; done; docker inspect -f '{{.State.Health.Status}}' own
+      docker compose exec -T page wget -T 5 -q -O- http://own/; echo; docker compose exec -T page wget -T 5 -q -O- "http://$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' own)/"; echo
+      docker compose exec -T page wget -T 4 -q -O- http://example.com/ 2>&1 | head -c 200; docker rm -f own >/dev/null`)).stdout.trim().split('\n');
+    ok(small[0] === 'healthy' && small[1] === 'late one' && small[2] === 'late one' && !/<html/i.test(small.slice(3).join()), 'a health check, a late container or an address does not work', small.join('\n'));
     const image = (await inside(strict.name, 'docker image inspect try-page; docker run --rm --entrypoint ls try-page -A /dev; test ! -s /var/log/sandbox-docker.log && echo no-problems')).stdout;
     ok(!/proxy|sandbox-trusted/i.test(image.split(']\n')[0]) && /sandbox-trusted/.test(image) && /no-problems/.test(image), 'something of the sandbox is in the image', image);
     ok(Number((await inside(strict.name, 'df -BG --output=size /var/lib/docker | tail -1 | tr -dc 0-9')).stdout) > 50, 'there is not enough room for images');

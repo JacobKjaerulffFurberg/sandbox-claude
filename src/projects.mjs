@@ -9,7 +9,7 @@ import * as sbx from './sbx.mjs';
 import { git, gitList, gitOk, gitText, stripCredentials, withoutOwnFilters } from './git.mjs';
 import { getProfile } from './profiles.mjs';
 import { loadState, settle, stagingPath, updateState } from './state.mjs';
-import { looksSecret } from './risky.mjs';
+import { holdsLogin, looksSecret, mayHoldLogin } from './risky.mjs';
 import { clean, plural } from './text.mjs';
 import { UserError, notGit } from './errors.mjs';
 import { realPath } from './paths.mjs';
@@ -17,6 +17,36 @@ import { tilde } from './self.mjs';
 
 const COPIES = '.projects'; // in the folder that the sandbox can read
 const INSIDE = `/run/sandbox/source/${COPIES}`; // the same folder, as the sandbox sees it
+
+// The name that commits get when Git on this computer doesn't know who the person is.
+export const NOBODY = { name: 'Claude (sandbox)', email: 'sandbox@localhost.invalid' };
+// Commits from the sandbox have the person's own name, as when they work with Claude outside of it. Claude adds itself below.
+export async function authorOf(repoPath) {
+  const [name, email] = await Promise.all(['user.name', 'user.email'].map((key) => gitText(repoPath, ['config', '--get', key], { allowFail: true })));
+  return name && clean(name) === name && !/^-|[<>]/.test(name) && /^[^\s<>@-][^\s<>@]*@[^\s<>@]+$/.test(email) ? { name, email } : NOBODY;
+}
+
+// The person's own checks before a commit or a push, such as a search for passwords. They never run on work from a sandbox:
+// a sandbox could change what they do. So the review says it.
+export async function ownChecks(repoPath) {
+  const [set, common] = await Promise.all([
+    gitText(repoPath, ['config', '--type=path', '--get-all', 'core.hooksPath'], { allowFail: true }),
+    gitText(repoPath, ['rev-parse', '--git-common-dir']),
+  ]);
+  const own = set.split('\n').filter((f) => f && f !== '/dev/null').at(-1); // the last one is ours: see git.mjs
+  // Husky points at a folder of its own in there, that is always full.
+  const folder = own ? path.resolve(repoPath, own.replace(/(\.husky)[\\/]_[\\/]?$/, '$1')) : path.resolve(repoPath, common, 'hooks');
+  return ['pre-commit', 'pre-push'].filter((name) => {
+    try {
+      const file = path.join(folder, name);
+      if (process.platform !== 'win32' && !own?.includes('.husky')) fs.accessSync(file, fs.constants.X_OK);
+      const text = fs.readFileSync(file, 'utf8');
+      return !/git[- ]lfs/.test(text) || text.split('\n').filter((l) => l.trim() && !l.startsWith('#')).length > 3; // Git LFS puts one there itself
+    } catch {
+      return false;
+    }
+  });
+}
 
 // Checks a project and collects everything worth telling the person before it is copied.
 export async function inspectRepo(input) {
@@ -38,6 +68,10 @@ export async function inspectRepo(input) {
     gitText(repoPath, ['remote', 'get-url', 'origin'], { allowFail: true }),
     gitList(repoPath, ['ls-tree', '-r', '--name-only', '-z', 'HEAD']),
   ]);
+  // Settings that were committed with a password or token in them, such as the address of a private package server.
+  const settings = files.filter((f) => !looksSecret(f) && mayHoldLogin(f)).slice(0, 50);
+  const withLogin = (await Promise.all(settings.map(async (f) => holdsLogin(await gitText(repoPath, ['show', `HEAD:${f}`], { allowFail: true })) && f))).filter(Boolean);
+  const author = await authorOf(repoPath);
   const onRemote = origin ? await gitText(repoPath, ['for-each-ref', '--count=1', '--contains', commit, '--format=%(refname)', 'refs/remotes/origin']) : '';
   return {
     repoPath,
@@ -47,7 +81,8 @@ export async function inspectRepo(input) {
     uncommitted: status.length,
     origin: origin ? stripCredentials(origin) : null,
     basePushed: Boolean(onRemote),
-    secrets: files.filter(looksSecret),
+    secrets: [...files.filter(looksSecret), ...withLogin],
+    author,
     submodules: files.includes('.gitmodules'),
     lfs: files.includes('.gitattributes') && /filter=lfs/.test(await gitText(repoPath, ['show', 'HEAD:.gitattributes'])),
   };
@@ -148,8 +183,8 @@ const CLONE = `
 set -e
 git clone --quiet --no-hardlinks "$1" "$2"
 cd "$2"
-git config user.name 'Claude (sandbox)'
-git config user.email 'sandbox@localhost.invalid'
+git config user.name "$5"
+git config user.email "$6"
 git switch --quiet --create "$3"
 test "$(git rev-parse HEAD)" = "$4"
 `;
@@ -180,7 +215,7 @@ export async function addProject(name, input, asked = null) {
     fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
     await copyRepo(repo, target, getProfile(box.profile));
     await sbx.script(name, MAKE_ROOM, [vmPath, box.vmPath, path.posix.join(up, box.repoName)], { root: true });
-    await sbx.script(name, CLONE, [`${INSIDE}/${as}`, vmPath, box.branch, repo.commit], { timeout: 600000 });
+    await sbx.script(name, CLONE, [`${INSIDE}/${as}`, vmPath, box.branch, repo.commit, repo.author.name, repo.author.email], { timeout: 600000 });
   } catch (error) {
     fs.rmSync(target, { recursive: true, force: true });
     await sbx.script(name, 'rm -rf "$1"', [vmPath], { root: true, allowFail: true });
