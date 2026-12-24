@@ -33,10 +33,11 @@ export const saveAnswers = (name, answers) =>
 export const answersFor = (box, profile) =>
   Object.fromEntries([
     ...profile.deny.map((d) => [d.host, 'no']),
-    ...(box.refused || []).map((host) => [host, 'no']),
-    ...(box.sites || []).map((s) => [s.host, 'yes']),
+    ...(box.refused || []).flatMap((host) => [[host, 'no'], [fileKey(`change:${host}`), 'no 0']]),
+    ...(box.sites || []).flatMap((s) => [[s.host, 'yes'], ...(s.access === 'full' ? [[fileKey(`change:${s.host}`), 'yes']] : [])]),
     // The time makes the same file, given again, a new answer.
     ...(box.files || []).flatMap((f) => (f.asked ? [[fileKey(f.asked), `yes ${Date.parse(f.at)} ${f.to}`]] : [])),
     ...projectsOf(box).flatMap((p) => (p.asked ? [[fileKey(p.asked), `yes ${Date.parse(p.at)} ${p.vmPath}`]] : [])),
-    ...(box.keptFiles || []).map((k) => [fileKey(k.asked), `${k.isGone ? 'gone' : k.isPlain ? 'plain' : 'no'} ${Date.parse(k.at)}`]),
+    // A website that is open to change things: an older "only read" doesn't count any more.
+    ...(box.keptFiles || []).filter((k) => !(box.sites || []).some((s) => s.access === 'full' && k.asked === `change:${s.host}`)).map((k) => [fileKey(k.asked), `${k.isGone ? 'gone' : k.isPlain ? 'plain' : 'no'} ${Date.parse(k.at)}`]),
   ]);

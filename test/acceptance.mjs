@@ -217,7 +217,27 @@ try {
     // The answer file is inside the sandbox, so Claude could write it. It must open nothing.
     await sbx.script(strict.name, 'printf yes > /etc/sandbox/answers/example.com', [], { root: true });
     ok((await sbx.script(strict.name, 'curl -s -o /dev/null -m 15 -w "%{http_code}" https://example.com/', [], { allowFail: true })).stdout.trim() === '403', 'a made-up yes opened a website');
+    // It is open to read. To send data there is another question.
+    const change = (...more) => sbx.script(strict.name, 'ask-for-website --change "$@"', [...more, 'example.org'], { allowFail: true });
+    const post = async () => (await sbx.script(strict.name, 'curl -s -X POST -d x -o /dev/null -m 15 -w "%{http_code}" https://example.org/', [], { allowFail: true })).stdout.trim();
+    const wants = async () => {
+      for (let i = 0; i < 40; i++) if ((await panel()).waiting.some((b) => b.host === 'example.org' && b.change && b.isOpen)) return true;
+      return false;
+    };
+    const first = change();
+    ok((await wants()) && (await post()) === '403', 'the panel does not show that Claude wants to send data');
+    await cli(['give', strict.name, '--answer=change:example.org', '--no']);
+    const kept = await first;
+    const asks = async () => (await panel()).waiting.filter((b) => b.host === 'example.org');
+    const calm = await asks();
+    ok(kept.code === 1 && !calm.length && (await post()) === '403', 'a no to sending data was not a no', kept.stdout + JSON.stringify(calm));
+    const second = change('--again');
+    ok(await wants(), 'it can not ask again after a change of mind');
+    await cli(['allow', strict.name, 'example.org', '--upload']);
+    const sent = await second;
+    ok(sent.code === 0 && /read and to change/.test(sent.stdout) && (await post()) !== '403' && !(await asks()).length, 'sending data does not work after a yes', sent.stdout);
     await cli(['block', strict.name, 'example.org']);
+    ok((await change()).code === 1, 'closing it did not take the yes back');
   });
 
   // Starts Claude the way Claude Desktop does over SSH, and offers it the app's tools and the account's connectors.
@@ -454,9 +474,15 @@ try {
         });
         child.stdin.end(JSON.stringify({ text }));
       });
-    const first = await say('The secret word is mango. Run exactly: echo from-$(uname -s)  Then say done.', '--new', '--profile', 'strict');
+    // What was open last time opens again. "example.com" was a server on the person's network, and now it is somewhere else.
+    const file = path.join(root, 'state.json');
+    const before = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify({ ...before, usual: { ...before.usual, [before.sandboxes[strict.name].repoPath]: [{ host: 'example.org', access: 'read' }, { host: 'example.com', access: 'full', inside: true }, { host: 'example.net', access: 'read' }] } }));
+    const first = await say('The secret word is mango. Run exactly: echo from-$(uname -s)  Then say done.', '--new', '--profile', 'strict', '--open', 'example.org', '--open', 'example.com', '--open', 'evil.example', '--drop', 'example.net');
     const name = first.events.find((e) => e.is === 'in')?.name;
     ok(first.code === 0 && state()[name] && name !== strict.name, 'no new sandbox', first.all);
+    ok(state()[name].sites.map((s) => `${s.host} ${s.access}`).join() === 'example.org read' && /example\.com is not open/.test(first.text), 'the websites of last time are wrong', JSON.stringify(state()[name].sites) + first.text);
+    ok(JSON.parse(fs.readFileSync(file, 'utf8')).usual[state()[name].repoPath].map((s) => s.host).sort().join() === 'example.com,example.org', 'what is remembered is wrong');
     ok(first.events.some((e) => e.is === 'step' && e.kind === 'run') && first.events.some((e) => e.is === 'done' && e.ok && e.text.includes('from-Linux')) && first.events.at(-1).is === 'end', 'the steps did not come back', first.all);
     const second = await say('What is the secret word? One word.');
     ok(second.code === 0 && /mango/i.test(second.text) && second.events[0].name === name, 'it forgot the chat, or chose another sandbox', second.all);

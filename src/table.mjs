@@ -3,7 +3,7 @@ import { plural } from './text.mjs';
 
 export function table(r) {
   const rows = [
-    ...r.blocked.map((b) => ['Waiting for you', b.host, `Closed, tried ${plural(b.count, 'time')}`]),
+    ...r.blocked.map((b) => ['Waiting for you', b.host, b.change ? 'Claude wants to send data there' : `Closed, tried ${plural(b.count, 'time')}`]),
     ...r.askedFiles.map((f) => ['Waiting for you', f.shown.replaceAll('|', '/'), `${{ file: 'To read', project: 'To work in a copy', app: 'To show you' }[f.kind]}. ${f.about}${f.warning ? `. ${f.warning}` : ''}`]),
     ['Open', 'Claude', 'Always, or it could not answer'],
     ...r.projects.map((p) => ['Open', p.name.replaceAll('|', '/'), `Its own copy, from ${p.branch.replaceAll('|', '/')}`]),

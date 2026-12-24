@@ -611,3 +611,44 @@ test('a server inside the network is never part of "Yes to all", and has three a
   expect(commands(seen).at(-1)).toBe(`allow ${box.name} api.acme.corp --inside --upload`)
   await ui.unmount()
 })
+
+for (const surface of ['desktop', 'terminal'] as const) test(`${surface}: a new sandbox opens the websites and servers of the last time, unless the person switches them off`, async ($, on) => {
+  const usual = [{ host: 'pypi.org', about: 'Python packages', access: 'read' }, { host: 'api.acme.corp', about: null, access: 'full', inside: true }, { host: 'x.example', about: null, access: 'read' }]
+  const seen = engine(on, [{ ...none, project: { ...project, usual } }])
+  await begin($, seen, surface)
+  const ui = await $.ui.mount({ ...PANE, surface })
+  await has(ui, /Your network, read and change/)
+  if (surface === 'desktop') {
+    await ui.press({ key: 'again-x.example' })
+    await has(ui, /^Left out$/)
+    await talkTo($, seen, 'hello')
+    expect(seen.talks[0].args).toEqual(['/code/shop', '--chat=chat-1', '--profile=web', '--model=m', '--open=pypi.org', '--open=api.acme.corp', '--drop=x.example'])
+  }
+  await ui.unmount()
+})
+
+test('Strict opens nothing of the last time', async ($, on) => {
+  const seen = engine(on, [{ ...none, project: { ...project, usual: [{ host: 'pypi.org', about: null, access: 'read' }] } }])
+  await begin($, seen, 'desktop', 'strict')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ key: 'again-pypi.org' })).toBeUndefined()
+  await talkTo($, seen, 'hello')
+  expect(seen.talks[0].args).toEqual(['/code/shop', '--chat=chat-1', '--profile=strict', '--model=m', '--new'])
+  await ui.unmount()
+})
+
+test('Claude asks to send data to a website: only read, or read and change', async ($, on) => {
+  const seen = engine(on, [{ ...calm, waiting: [{ ...known('api.example.com', null), change: true, isOpen: true }, { ...known('b.example.com', null), change: true }] }])
+  await begin($, seen, 'desktop')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  for (const words of [/^Wants to send data too$/, /^Wants to send data there$/, /could send anything there/]) await has(ui, words)
+  expect(await ui.find({ key: `refuse-${box.name} api.example.com` })).toBeUndefined()
+  expect(await ui.find({ key: 'all' })).toBeUndefined()
+  await seen.clock.advance(1500)
+  await ui.press({ key: `allow-${box.name} api.example.com` })
+  expect(commands(seen)).toEqual([`give ${box.name} --answer=change:api.example.com --no`])
+  await seen.clock.advance(1500)
+  await ui.press({ key: `change-${box.name} b.example.com` })
+  expect(commands(seen).at(-1)).toBe(`allow ${box.name} b.example.com --upload`)
+  await ui.unmount()
+})

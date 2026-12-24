@@ -13,7 +13,8 @@ import { usedTogether } from '../projects.mjs';
 import { keeper, portsIn } from '../apps.mjs';
 import { UserError } from '../errors.mjs';
 import { unsentWork } from '../work.mjs';
-import { reach } from './permissions.mjs';
+import { reach, usualSites } from './permissions.mjs';
+import { whatIs } from '../sites.mjs';
 
 const LOOK_AGAIN = 2000; // how often the log of blocked websites is read
 const LIST_AGAIN = 6000; // how often we ask which sandboxes are running
@@ -33,12 +34,14 @@ export async function snapshot(roots, list, work = {}, chat = null, up = null) {
   const making = Object.values(sandboxes).some((b) => b.status === 'creating' && roots.includes(b.repoPath) && Date.now() - Date.parse(b.createdAt) < 10 * 60000);
   // The other projects that were in the last sandbox of this one. A new sandbox gets them again.
   const together = usedTogether(roots.at(-1)).map((folder) => ({ name: clean(path.basename(folder)), from: clean(tilde(folder)), folder }));
-  const project = { name: clean(path.basename(roots.at(-1))), folder: roots.at(-1), together };
+  // The same for the websites and servers that were open.
+  const usual = usualSites(roots.at(-1)).map((s) => ({ host: s.host, about: whatIs(s.host), access: s.access, ...(s.inside ? { inside: true } : {}) }));
+  const project = { name: clean(path.basename(roots.at(-1))), folder: roots.at(-1), together, usual };
   if (!mine.length) return { project, making, current: null, waiting: [] };
   const [{ name, running }] = mine;
   const seen = await reach(name);
   const waiting = !running ? [] : [
-    ...seen.blocked.map((b) => ({ name, host: b.host, about: b.about, ...(b.inside ? { inside: true } : {}), first: Date.parse(b.first) })),
+    ...seen.blocked.map((b) => ({ name, host: b.host, about: b.about, ...(b.inside ? { inside: true } : {}), ...(b.change ? { change: true, isOpen: b.isOpen } : {}), first: Date.parse(b.first) })),
     ...seen.askedFiles.map(({ asked, at, kind, ...file }) => ({ name, host: asked, kind, first: Date.parse(at), file })),
   ];
   return {

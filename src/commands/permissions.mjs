@@ -5,7 +5,7 @@ import path from 'node:path';
 import { ui } from '../ui.mjs';
 import * as sbx from '../sbx.mjs';
 import { chooseSandbox, readyBox, runningNames } from '../pick.mjs';
-import { settle, updateState } from '../state.mjs';
+import { loadState, settle, updateState } from '../state.mjs';
 import { answersFor, saveAnswers } from '../ask.mjs';
 import { askedPath, canTakeBack, describe, giveIn, kindOf, lookUp, nameOf, takeBack } from '../files.mjs';
 import { addProject, describeProject, dropProject, findProject, isGitProject, projectsOf } from '../projects.mjs';
@@ -75,6 +75,19 @@ export async function reach(name) {
   // The oldest first, so that a new request never moves the ones a person is about to answer.
   const blocked = [...tries].map(([host, t]) => ({ host, about: whatIs(host), ...(hasInsideName(host) || box.insideAsked?.includes(host) ? { inside: true } : {}), ...t })).sort((a, b) => Date.parse(a.first) - Date.parse(b.first));
   const describeAsk = { file: describe, project: (asked) => describeProject(asked.slice(8), box), app: describeApp };
+  // A website that Claude wants to send data to. It can be open already, to read.
+  for (const [asked, at] of asks) {
+    if (kindOf(asked) !== 'change') continue;
+    asks.delete(asked);
+    const host = asked.slice(7);
+    const site = box.sites?.find((s) => s.host === host);
+    if (!isWebsite(host) || refused.includes(host) || site?.access === 'full') continue;
+    const about = { host, about: whatIs(host), change: true, isOpen: Boolean(site), count: 1, first: at, last: at, ...(hasInsideName(host) || site?.inside || box.insideAsked?.includes(host) ? { inside: true } : {}) };
+    const same = blocked.findIndex((b) => b.host === host);
+    if (same < 0) blocked.push(about);
+    else blocked[same] = { ...about, first: blocked[same].first };
+  }
+  blocked.sort((a, b) => Date.parse(a.first) - Date.parse(b.first));
   const wantsToSend = asks.get('send:') ?? null;
   asks.delete('send:');
   const askedFiles = [...asks].sort((a, b) => Date.parse(a[1]) - Date.parse(b[1])).slice(0, 20).map(async ([asked, at]) => ({ asked, at, kind: kindOf(asked), ...(await describeAsk[kindOf(asked)](asked, box)) }));
@@ -137,6 +150,31 @@ export async function refreshInside(name) {
   updateState((s) => void (s.sandboxes[name].sites = sites));
 }
 
+// What a new sandbox of a project gets again: the websites and servers that were open in the last ones. Until something
+// is opened or closed, that is what the sandboxes of today have.
+const isUsual = (box, s) => !isPartOfProfile(box, s.host) && !getProfile(box.profile).allow.some((a) => a.host === s.host);
+const usualIn = (state, repoPath) =>
+  state.usual?.[repoPath] ??
+  [...new Map(Object.values(state.sandboxes).filter((b) => b.repoPath === repoPath && b.status !== 'creating').flatMap((b) => (b.sites || []).filter((s) => isUsual(b, s)).map((s) => [s.host, { host: s.host, access: s.access, ...(s.inside ? { inside: true } : {}) }]))).values()];
+export const usualSites = (repoPath) => usualIn(loadState(), repoPath);
+const setUsual = (state, repoPath, host, site) => {
+  state.usual = { ...state.usual, [repoPath]: [...usualIn(state, repoPath).filter((s) => s.host !== host), ...(site ? [site] : [])].slice(-200) };
+};
+export const forgetSites = (repoPath, hosts) => updateState((s) => hosts.forEach((host) => setUsual(s, repoPath, host, null)));
+
+// Opens them again, as far as they are still known and still where they were. Returns what did not work.
+export async function openAgain(name, hosts) {
+  const wanted = usualSites(readyBox(name).repoPath).filter((s) => hosts.includes(s.host));
+  const problems = [];
+  const openOne = (s) => openSite(name, s.host, { upload: s.access === 'full', inside: Boolean(s.inside) }).catch((error) => {
+    if (!(error instanceof UserError)) throw error;
+    problems.push({ host: s.host, why: error.message });
+  });
+  for (const s of wanted.filter((one) => one.inside)) await openOne(s); // each of these changes the same rules
+  await Promise.all(wanted.filter((one) => !one.inside).map(openOne));
+  return problems;
+}
+
 export async function openSite(name, input, { upload = false, inside = false } = {}) {
   const box = readyBox(name);
   const host = parseHost(input);
@@ -160,6 +198,8 @@ export async function openSite(name, input, { upload = false, inside = false } =
   const mine = addresses.filter(isInside);
   if (mine.some(isNever)) throw new UserError(`${host} is this computer itself. A sandbox can't use that.`);
   if (!addresses.length && hasInsideName(host)) throw new UserError(`${host} was not found from this computer.`, { next: 'Is your VPN on? Then try again.' });
+  // The same name can lead somewhere else without the VPN. A yes for a server of their own is no yes for that one.
+  if (inside && !mine.length) throw new UserError(`${host} is not on your own network right now, so it stays closed.`, { next: 'Is your VPN on? Then try again.' });
   if (mine.length && !inside) {
     // A website that nobody knows could also point its name in here. So this always takes a second look.
     if (ui.interactive) {
@@ -188,6 +228,8 @@ export async function openSite(name, input, { upload = false, inside = false } =
     const sites = s.sandboxes[name].sites || [];
     s.sandboxes[name].sites = [...sites.filter((x) => x.host !== host), { host, access, ...(mine.length ? { inside: mine } : {}) }];
     s.sandboxes[name].refused = (s.sandboxes[name].refused || []).filter((x) => x !== host);
+    if (!mine.length) s.sandboxes[name].insideAsked = (s.sandboxes[name].insideAsked || []).filter((x) => x !== host);
+    setUsual(s, box.repoPath, host, { host, access, ...(mine.length ? { inside: true } : {}) });
   });
   await answer(name);
   if (mine.length) return ui.ok(`${name} can now ${upload ? 'read and change' : 'read'} what is on ${host}. The rest of your network stays closed.`);
@@ -207,6 +249,7 @@ export async function closeSite(name, input) {
     const b = s.sandboxes[name];
     b.sites = (b.sites || []).filter((x) => x.host !== host);
     b.refused = [...new Set([...(b.refused || []), host])].slice(-200);
+    setUsual(s, box.repoPath, host, null);
   });
   await answer(name);
   ui.ok(wasOpen ? `${host} is closed again for ${name}.` : `${host} stays closed for ${name}.`);
@@ -217,6 +260,7 @@ async function giveAsked(name, asked) {
   const box = readyBox(name);
   const kind = kindOf(asked);
   if (kind === 'app') return ui.ok(`The app is open in your browser: ${await openApp(name, asked)}`);
+  if (kind === 'change') return openSite(name, asked.slice(7), { upload: true, inside: Boolean(box.sites?.find((s) => s.host === asked.slice(7))?.inside) });
   if (kind === 'file') return giveFiles(name, lookUp(asked, box), asked);
   const folder = findProject(asked.slice(8), box);
   if (!folder) throw new UserError('There is no such project here.');
@@ -280,14 +324,14 @@ export async function keepFile(name, asked) {
   const box = readyBox(name);
   const kind = kindOf(asked);
   const place = kind === 'project' ? findProject(asked.slice(8), box) : kind === 'file' ? lookUp(asked, box) : '';
-  const isGone = kind !== 'app' && !(place && fs.existsSync(place));
+  const isGone = kind !== 'app' && kind !== 'change' && !(place && fs.existsSync(place));
   const isPlain = kind === 'project' && !isGone && !(await isGitProject(place));
   updateState((s) => {
     const b = s.sandboxes[name];
     b.keptFiles = [...(b.keptFiles || []).filter((k) => k.asked !== asked), { asked, at: new Date().toISOString(), isGone, ...(isPlain ? { isPlain } : {}) }].slice(-200);
   });
   await answer(name);
-  ui.ok(kind === 'app' ? 'It stays closed.' : isGone || isPlain ? 'Claude knows now that it is not there.' : 'Claude does not get it, and goes on without it.');
+  ui.ok(kind === 'app' ? 'It stays closed.' : kind === 'change' ? `Claude can't send anything to ${clean(asked.slice(7))}.` : isGone || isPlain ? 'Claude knows now that it is not there.' : 'Claude does not get it, and goes on without it.');
 }
 
 // A path as people type it, or as a terminal writes it when a file is dragged in.
@@ -336,12 +380,15 @@ export async function changePermissions(name, back = 'finish') {
     const work = await ui.choose(
       'What would you like to change?',
       [
-        ...asked.map((b) => ({ label: `Open ${b.host} for downloads`, value: () => openSite(name, b.host) })),
+        ...asked.flatMap((b) => [
+          ...(b.isOpen ? [] : [{ label: `Open ${b.host} for downloads`, value: () => openSite(name, b.host) }]),
+          ...(b.change ? [{ label: `Let Claude read and change things on ${b.host}`, value: () => giveAsked(name, `change:${b.host}`) }] : []),
+        ]),
         ...(asked.length
           ? [{
-              label: asked.length === 1 ? `Keep ${asked[0].host} closed` : `Keep all ${asked.length} closed`,
+              label: asked.length === 1 ? (asked[0].isOpen ? `Only read on ${asked[0].host}, as now` : `Keep ${asked[0].host} closed`) : asked.some((b) => b.isOpen) ? `No to all ${asked.length}` : `Keep all ${asked.length} closed`,
               value: async () => {
-                for (const b of asked) await closeSite(name, b.host);
+                for (const b of asked) await (b.isOpen ? keepFile(name, `change:${b.host}`) : closeSite(name, b.host));
               },
             }]
           : []),

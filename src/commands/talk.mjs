@@ -9,12 +9,12 @@ import * as sbx from '../sbx.mjs';
 import { tool } from '../config.mjs';
 import { projectRoots, rank, readyBox, runningNames } from '../pick.mjs';
 import { loadState, saveSandbox, updateState } from '../state.mjs';
-import { clean, cleanBlock } from '../text.mjs';
+import { clean, cleanBlock, plural } from '../text.mjs';
 import { UserError, notGit } from '../errors.mjs';
 import { onStop } from '../stop.mjs';
 import { getProfile } from '../profiles.mjs';
 import { createSandbox, teachClaude } from './create.mjs';
-import { giveProject } from './permissions.mjs';
+import { forgetSites, giveProject, openAgain } from './permissions.mjs';
 import { rememberTogether } from '../projects.mjs';
 import { refresh } from './terminal.mjs';
 
@@ -123,6 +123,12 @@ async function boxFor(folder, options, emit) {
     else rememberTogether(repoPath, []);
     const added = await Promise.allSettled(others.map((other) => giveProject(name, other)));
     added.forEach((one, i) => one.status === 'rejected' && emit({ is: 'busy', text: `${clean(path.basename(others[i]))} could not be added: ${clean(one.reason.message)}` }));
+    // The websites and servers of the last time, as the person saw them in the panel too.
+    if (options.drop?.length) forgetSites(repoPath, options.drop);
+    if (options.open?.length) {
+      emit({ is: 'busy', text: `Opening ${plural(options.open.length, 'website')} of last time` });
+      for (const { host, why } of await openAgain(name, options.open)) left.push(`${host} is not open, as it was last time: ${clean(why)} Claude asks for it when it needs it.`);
+    }
     const box = readyBox(name);
     if (others.length) await teachClaude(name, box, getProfile(box.profile)); // so it knows all of them
     saveSandbox(name, { taughtAt: Date.now() });

@@ -3,7 +3,8 @@ export type Site = { host: string; access: string; canClose: boolean; inside?: s
 export type Asked = { shown: string; about: string; canGive: boolean; warning?: string }
 // A closed website that the sandbox tried to reach. With "file", "host" is what Claude asked for: the path of a file, another
 // project ("project:shop-api"), or an app to look at ("app:3000,4000").
-export type Request = { name: string; host: string; kind?: 'file' | 'project' | 'app'; file?: Asked; about?: string | null; inside?: boolean }
+// "change": Claude wants to send data there too. "isOpen": it can read there already.
+export type Request = { name: string; host: string; kind?: 'file' | 'project' | 'app'; file?: Asked; about?: string | null; inside?: boolean; change?: boolean; isOpen?: boolean }
 export type Work = { commits: number; unsaved: number }
 // A Git project that Claude has a copy of. "as" is empty for the one that the sandbox was made for.
 export type Project = { as: string; name: string; from: string; branch: string; hasServer: boolean }
@@ -22,10 +23,12 @@ export type Current = {
   // When Claude last said that it is done, as long as there is something to send.
   wantsToSend: string | null
 }
+export type Usual = { host: string; about: string | null; access: string; inside?: boolean }
 // What "sandbox watch" prints. A line with a problem has nothing else.
 export type View = {
   // "together": the other projects that were in the last sandbox of this one.
-  project: { name: string; folder: string; together?: { name: string; from: string; folder: string }[] } | null
+  // "usual": the websites and servers that were open in it.
+  project: { name: string; folder: string; together?: { name: string; from: string; folder: string }[]; usual?: Usual[] } | null
   making: boolean
   current: Current | null
   waiting: Request[]

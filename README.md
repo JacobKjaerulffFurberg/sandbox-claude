@@ -150,9 +150,17 @@ Yours is not in the list? It will probably work: the sandbox only makes Docker w
 - **Memory:** a sandbox uses what its programs need, up to half of your computer's memory. All of it comes back when the sandbox stops, about 30 seconds after the last use.
 - **Images for Intel processors** work on a Mac with an Apple chip too, but slower. Claude adds what is needed for that. Heavy ones, such as SQL Server, may not run.
 
+#### You answer once for each project
+
+A new sandbox of the same project starts with the websites, servers and other projects of the last time. The panel shows them, switched on, before you send your first message. Click one to leave it out, and it is forgotten. **Strict** starts with none of them.
+
+#### APIs that your app calls
+
+A website opens for downloads only. When your app has to send data there, such as a POST to a test API, Claude asks for that too, and you choose **Only read** or **Read and change**.
+
 #### Servers on your company network or VPN
 
-A test API that you only reach with your VPN on? Name it in the chat, and Claude asks for it. The panel says that it is inside your network, and you choose **Only read** or **Read and change**. Only that one server opens, only for this sandbox. The rest of your network stays closed.
+A test API that you only reach with your VPN on? Name it in the chat, and Claude asks for it. The panel says that it is inside your network, and you choose **Only read** or **Read and change**. Only that one server opens. The rest of your network stays closed.
 
 - Your VPN must be on. It was tested with a server on a home network, and not with a company VPN yet.
 - Claude gets what your computer gets there without a sign-in. Your passwords and tokens stay out.

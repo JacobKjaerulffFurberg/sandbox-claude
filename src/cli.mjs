@@ -90,8 +90,8 @@ const COMMANDS = {
   talk: {
     run: talk, profile: 'web', max: 1, usage: '[project]', hidden: true,
     about: 'Used by the panel in Claude: gives one message to Claude in the sandbox, and prints what it says and does.',
-    options: { ...PROFILE, chat: { type: 'string' }, new: { type: 'boolean' }, with: { type: 'string', multiple: true }, model: { type: 'string' }, effort: { type: 'string' } },
-    help: ['--chat ID       The chat on this computer that the message comes from', '--new           Give a new chat a sandbox of its own', '--with FOLDER   Another project for a new sandbox. Can be there several times'], examples: ['sandbox talk --chat ID'],
+    options: { ...PROFILE, chat: { type: 'string' }, new: { type: 'boolean' }, with: { type: 'string', multiple: true }, open: { type: 'string', multiple: true }, drop: { type: 'string', multiple: true }, model: { type: 'string' }, effort: { type: 'string' } },
+    help: ['--chat ID       The chat on this computer that the message comes from', '--new           Give a new chat a sandbox of its own', '--with FOLDER   Another project for a new sandbox. Can be there several times', '--open WEBSITE  One of last time, to open again in a new sandbox', '--drop WEBSITE  One of last time, to forget'], examples: ['sandbox talk --chat ID'],
   },
   uninstall: { run: uninstall, max: 0, usage: '', about: 'Remove this tool. Keeps your sandboxes.', options: {}, help: [], examples: ['sandbox uninstall'] },
 };

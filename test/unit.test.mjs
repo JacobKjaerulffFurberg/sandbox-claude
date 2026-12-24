@@ -29,7 +29,7 @@ const { rank } = await import('../src/pick.mjs');
 const { snapshot } = await import('../src/commands/watch.mjs');
 const { getTools } = await import('../src/config.mjs');
 const { reader, stepOf } = await import('../src/commands/talk.mjs');
-const { typedPath } = await import('../src/commands/permissions.mjs');
+const { forgetSites, typedPath, usualSites } = await import('../src/commands/permissions.mjs');
 const { plan } = await import('../src/commands/setup.mjs');
 const { askedPath, canTakeBack, kindOf, describe, giveIn, isPrivate, lookUp, takeAllBack, takeBack, warningFor, whyNot } = await import('../src/files.mjs');
 const { paths } = await import('../src/paths.mjs');
@@ -683,4 +683,15 @@ test('one server inside the network can be opened, and everything around it stay
   for (const one of ['127.0.0.1', '169.254.169.254', '::1', '0.0.0.0']) assert.ok(isNever(one), one);
   assert.ok(hasInsideName('nexus.acme.corp') && !hasInsideName('api.acme.com'));
   assert.equal(parseHost('https://Nexus.acme.corp/nuget'), 'nexus.acme.corp');
+});
+
+test('a project remembers what was open in its sandboxes, and starts with what is open today', () => {
+  const box = (repoPath, sites) => ({ repoPath, profile: 'web', status: 'ready', sites });
+  saveSandbox('usual-aaaa', box('/code/usual', [{ host: 'registry.npmjs.org', access: 'read' }, { host: 'pypi.org', access: 'read' }, { host: 'api.acme.corp', access: 'full', inside: ['10.1.2.3'] }]));
+  saveSandbox('other-aaaa', box('/code/other', [{ host: 'x.example', access: 'read' }]));
+  assert.deepEqual(usualSites('/code/usual'), [{ host: 'pypi.org', access: 'read' }, { host: 'api.acme.corp', access: 'full', inside: true }]);
+  forgetSites('/code/usual', ['pypi.org']);
+  for (const name of ['usual-aaaa', 'other-aaaa']) forgetSandbox(name);
+  assert.deepEqual(usualSites('/code/usual').map((s) => s.host), ['api.acme.corp']);
+  assert.deepEqual(usualSites('/code/other'), []);
 });

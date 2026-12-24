@@ -12,7 +12,7 @@ import { getTools } from '../config.mjs';
 import { platform } from '../../platform/index.mjs';
 import { createSandbox, teachClaude } from './create.mjs';
 import { describeWork } from './list.mjs';
-import { changePermissions, reach, refreshInside } from './permissions.mjs';
+import { changePermissions, openAgain, reach, refreshInside, usualSites } from './permissions.mjs';
 import { remove } from './remove.mjs';
 import { send } from './send.mjs';
 
@@ -94,6 +94,14 @@ export async function terminal(args, options) {
     throw new UserError('Claude needs a terminal window to run in.', { next: `Open one with: sandbox terminal ${name} --window` });
   }
   if (!isNew) await refresh(name, box);
+  const usual = isNew ? usualSites(box.repoPath) : [];
+  if (usual.length && box.profile !== 'strict') {
+    const chosen = await ui.choose('Open again what was open last time?', [
+      { label: 'Yes', detail: usual.map((s) => `${s.host}${s.access === 'full' ? ' (read and change)' : ''}`).join(', '), value: true },
+      { label: 'No, Claude asks again', value: false },
+    ], { fallback: 0 });
+    if (chosen) for (const { host, why } of await openAgain(name, usual.map((s) => s.host))) ui.warn(`${host} is not open: ${why}`);
+  }
   saveSandbox(name, { openedAt: new Date().toISOString() });
   // A chat beside the panel goes on there, so it is not continued here.
   let more = !isNew && !Object.values(loadState().chats ?? {}).includes(name) && (await sbx.hasChat(name));

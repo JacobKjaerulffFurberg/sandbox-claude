@@ -13,7 +13,7 @@ GitHub        <-  clean copy on your computer  <-  only when you press "Send"
 
 ### When Claude asks for a website
 
-Claude in the sandbox runs `ask-for-website NAME` and waits. The request shows up in the `/sandbox` panel on your computer. Only your answer opens the website, there or with `sandbox permissions`, with a rule on your computer, for downloads, in that one sandbox. When the list in the panel has just changed, its buttons wait a second, and the keyboard never lands on **Allow** by itself. Then your computer writes "yes" or "no" in a file in the sandbox, so Claude knows it can go on. Claude could change that file, but it opens nothing: the rule decides. This is tested.
+Claude in the sandbox runs `ask-for-website NAME` and waits. The request shows up in the `/sandbox` panel on your computer. Only your answer opens the website, there or with `sandbox permissions`, with a rule on your computer, for downloads, in that one sandbox. It can ask in the same way to send data there too. When the list in the panel has just changed, its buttons wait a second, and the keyboard never lands on **Allow** by itself. Then your computer writes "yes" or "no" in a file in the sandbox, so Claude knows it can go on. Claude could change that file, but it opens nothing: the rule decides. This is tested.
 
 ### When Claude asks for a file
 
@@ -65,6 +65,7 @@ Each sandbox is a microVM from Docker Sandboxes, with its own Linux kernel. The 
 - **Nothing is 100% safe.** A flaw in the VM software could break the isolation.
 - **Any allowed website can leak data.** "Download only" blocks uploads, but data can still be hidden in web addresses, and nothing limits how often. The strict profile allows no extra sites.
 - **Claude's own address is always open, also for uploads.** Claude can't work without it. We don't know if a bad program could use somebody else's Claude key there, to send your code to their account. We have not tested it.
+- **What you opened once opens again in the next sandbox of that project.** The panel shows the list before your first message, and in a terminal you are asked. This memory is a file on your computer that no sandbox can reach. A server of your own network opens again only if its name still leads into your network. Anything you close is forgotten.
 - **A request can be a trick.** Claude, or something that took it over, chooses the website or file it asks for. Allow only websites you know, and give only files it needs. What you give can leave through any website that is open.
 - **Code and prompts are still sent to Anthropic.** That is how Claude works. In the web profile, Claude's web search also runs through Anthropic.
 - **Programs in the sandbox can use your Claude account.** Docker's network adds your login to everything sent to `api.anthropic.com`, so any program in the VM can use your plan and read your account profile, also without having the login itself. Claude's own tools for this, such as starting a Claude in the cloud, are turned off, and so is web search in the strict profile. But those are settings inside the VM, so they are only a second layer.
@@ -126,6 +127,8 @@ Also tried by hand with a signed-in Claude in a strict sandbox, and the panel in
 Seen working in the real Claude Desktop app: the panel with its map, one chat for everything, a request for a folder, **Allow** and **Keep closed**. That was the panel before it got simpler, and before projects, apps and the review were in it (2026-12-23).
 
 One chat for everything was tested with the real Claude Code, started the way the app starts it, and real sandboxes: a task, a follow-up, a picture, a message typed while Claude works, Stop, a restart, a copy of the chat, `/clear`, `/compact`, and a chat that already had messages. The Claude on this computer was a stand-in that counts: it was only asked for titles.
+
+Websites of the last time and sending data, tested with real sandboxes (2026-12-24): a new sandbox opens only what was open before and is still switched on, a name that no longer leads into your network stays closed, and a website that is open to read refuses a POST until you choose **Read and change**.
 
 UNTESTED: a whole real home folder (a made-up one was used), files that are only in iCloud, pushing to GitHub and opening a pull request (branches went to a server on the same computer instead), the pages of GitLab, Bitbucket and Azure, installing on a new Mac (the first-time setup did run against a stand-in for Docker Sandboxes).
 

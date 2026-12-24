@@ -8,7 +8,7 @@ import { PROGRAM } from './where'
 type News = { is: 'busy' | 'in' | 'block' | 'text' | 'step' | 'stop' | 'done' | 'end'; text?: string; name?: string; id?: string; kind?: string; about?: string; ok?: boolean }
 type File = { type: string; mediaType: string; data: string }
 type Message = { text: string; files: File[] }
-export type Way = { folder: string; chat: string; profile: string; isNew: boolean; others: string[] }
+export type Way = { folder: string; chat: string; profile: string; isNew: boolean; others: string[]; open: string[]; drop: string[] }
 
 // What a step in the sandbox is called in the chat.
 export const STEPS = {
@@ -53,7 +53,7 @@ export const forget = (mine: Message) => void (inbox.includes(mine) && inbox.spl
 function begin($: EngineInterface, way: Way, e: { model: string; effort?: unknown }): Talk {
   const mine = inbox.splice(0)
   const input = JSON.stringify({ text: mine.map(m => m.text).filter(Boolean).join('\n\n'), files: mine.flatMap(m => m.files) })
-  const argv = [...PROGRAM, 'talk', way.folder, `--chat=${way.chat}`, `--profile=${way.profile}`, `--model=${e.model}`, ...(typeof e.effort === 'string' ? [`--effort=${e.effort}`] : []), ...(way.isNew ? ['--new'] : []), ...way.others.map(folder => `--with=${folder}`)]
+  const argv = [...PROGRAM, 'talk', way.folder, `--chat=${way.chat}`, `--profile=${way.profile}`, `--model=${e.model}`, ...(typeof e.effort === 'string' ? [`--effort=${e.effort}`] : []), ...(way.isNew ? ['--new'] : []), ...way.others.map(folder => `--with=${folder}`), ...way.open.map(host => `--open=${host}`), ...way.drop.map(host => `--drop=${host}`)]
   return { news: $.process.spawn({ argv, cwd: way.folder, input }), lines: [], results: new Map(), rest: '', said: '', isOver: false, hasEnded: false, reading: null }
 }
 

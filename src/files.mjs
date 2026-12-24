@@ -58,7 +58,7 @@ export function askedPath(host) {
   }
   return Buffer.from(bytes).toString('utf8') || null;
 }
-export const kindOf = (asked) => /^(project|app|send):/.exec(asked)?.[1] ?? 'file';
+export const kindOf = (asked) => /^(project|app|send|change):/.exec(asked)?.[1] ?? 'file';
 export const fileKey = (asked) => `files-${createHash('sha256').update(asked).digest('hex').slice(0, 20)}`;
 
 const inside = (file, folder) => {
