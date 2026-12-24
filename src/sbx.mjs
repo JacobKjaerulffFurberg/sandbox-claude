@@ -13,9 +13,15 @@ export const inspect = (name) => json(['inspect', name]);
 // on this computer, and read what that answers.
 const OWN_NETWORK = ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16', '::/127', 'fc00::/7', 'fe80::/10'];
 
-export function create({ name, source, deny }) {
+// Room for Docker images in the sandbox. Docker's own 10 GB is soon full. It takes only what is really used.
+const DOCKER_DISK = '60g';
+
+export async function create({ name, source, deny }) {
   const denied = [...deny.map((rule) => rule.host), ...OWN_NETWORK].flatMap((one) => ['--deny-network', one]);
-  return sbx(['create', '--clone', '--no-progress', '--no-input', '--skills', 'off', ...denied, '--name', name, 'claude', source], { timeout: 420000 });
+  // A size that the person chose for Docker Sandboxes stays.
+  const isChosen = process.env.DOCKER_SANDBOXES_DOCKER_SIZE || (await settings())['sandbox.disk.dockerVolume'];
+  const env = isChosen ? {} : { DOCKER_SANDBOXES_DOCKER_SIZE: DOCKER_DISK };
+  return sbx(['create', '--clone', '--no-progress', '--no-input', '--skills', 'off', ...denied, '--name', name, 'claude', source], { timeout: 420000, env });
 }
 
 export const exec = (name, command, { root = false, input, ...options } = {}) =>

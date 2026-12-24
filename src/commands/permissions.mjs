@@ -18,8 +18,8 @@ import { clean, plural } from '../text.mjs';
 import { tilde } from '../self.mjs';
 import { Cancelled, UserError } from '../errors.mjs';
 
-// Claude Code tries these by itself, and works without them. The last one is its own usage log. Seen 2026-12-22.
-const OWN_CALLS = new Set(['raw.githubusercontent.com', 'api.github.com', 'http-intake.logs.us5.datadoghq.com']);
+// Claude Code tries these by itself, and works without them. The third one is its own usage log, the last one that of .NET.
+const OWN_CALLS = new Set(['raw.githubusercontent.com', 'api.github.com', 'http-intake.logs.us5.datadoghq.com', 'dc.services.visualstudio.com']);
 const DOWNLOADS = 'downloads only';
 
 // Skips internal names and IP addresses, which nobody can or should open.

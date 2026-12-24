@@ -76,6 +76,7 @@ Each sandbox is a microVM from Docker Sandboxes, with its own Linux kernel. The 
 - **Code from a sandbox is not safe to run until you have read it.** A pushed branch can also run in CI before anyone reviews it.
 - **An allowed website can find out if something listens on a port of your computer.** For that, its owner has to point its name at your computer. No data goes in or out: Docker looks who is there first, and then closes the connection.
 - **Docker's own rules have limits.** Docker warns that a blocked site that shares an IP address with an allowed site can be reached in some cases.
+- **Containers can reach what the sandbox can reach.** Docker in the sandbox belongs to the sandbox, not to your computer. Its containers and builds use the same websites, under the same rules: a closed website stays closed, and "downloads only" blocks uploads there too.
 - **It is opt-in.** It doesn't stop anyone from running Claude Code directly on their computer.
 
 ## Rules to follow
@@ -112,6 +113,8 @@ The review of finished work: long lines are shown in full, files that `diff` can
 
 Several projects in one sandbox, tested with real sandboxes: Claude asks for projects by name and gets them only after a yes, files that were not committed stay out, one press sends the work of all to branches of their own, a commit that was made after the review is not sent, a project without a server gets a branch and no changed files, and a project with unsent work can't be taken out. An app in the sandbox can't be reached before the yes, answers on this computer after it, and can't be reached after it is closed. A real Claude (haiku) did all of this in one go with three small projects, in 51 seconds: changed them, ran the app and its API, and showed the work.
 
+Docker files of a project, tested with a real sandbox (2026-12-24): a build that installs from npm, two containers that call each other by name, a closed website and an upload that stay blocked from inside a container, and nothing of the sandbox left in the image. Tried by hand: builds with .NET, Java (Maven), Python, Go, Rust and Alpine packages, and PostgreSQL, MongoDB and Elasticsearch. UNTESTED: private package servers that need a sign-in, Gradle, and all of this on Windows.
+
 Your Claude sign-in: `sbx` keeps it on your own computer and uses it for every sandbox. The login file inside the sandbox held only placeholders when we looked (2026-12-22).
 
 Also tried by hand with a signed-in Claude in a strict sandbox, and the panel in a real Claude Code window: Claude asks for a website, the request shows up in the panel after about 3 seconds, a person presses Allow, and Claude goes on by itself and gets the page.
@@ -120,7 +123,7 @@ Seen working in the real Claude Desktop app: the panel with its map, one chat fo
 
 One chat for everything was tested with the real Claude Code, started the way the app starts it, and real sandboxes: a task, a follow-up, a picture, a message typed while Claude works, Stop, a restart, a copy of the chat, `/clear`, `/compact`, and a chat that already had messages. The Claude on this computer was a stand-in that counts: it was only asked for titles.
 
-UNTESTED: a whole real home folder (a made-up one was used), files that are only in iCloud, pushing to GitHub and opening a pull request (branches went to a server on the same computer instead), the pages of GitLab, Bitbucket and Azure, installing on a new Mac (the first-time setup did run against a stand-in for Docker Sandboxes), and the `dotnet` profile.
+UNTESTED: a whole real home folder (a made-up one was used), files that are only in iCloud, pushing to GitHub and opening a pull request (branches went to a server on the same computer instead), the pages of GitLab, Bitbucket and Azure, installing on a new Mac (the first-time setup did run against a stand-in for Docker Sandboxes).
 
 ### On Windows
 

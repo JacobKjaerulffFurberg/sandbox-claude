@@ -499,6 +499,29 @@ try {
     ok(out.code === 0 && (await panel()).current.projects.map((o) => o.name).join() === 'shop,shop-api' && fs.existsSync(path.join(config.folder, 'README.md')), 'it could not be taken out', out.all);
   });
 
+  await test('A21', "A project's own Dockerfile and compose file work as they are, with only the websites that are allowed", async (ok) => {
+    const sites = ['registry-1.docker.io', 'auth.docker.io', 'production.cloudflare.docker.com', 'production.cloudfront.docker.com', 'registry.npmjs.org'];
+    const allowed = [];
+    for (const site of sites) allowed.push(await cli(['allow', strict.name, site]));
+    ok(allowed.every((r) => r.code === 0), 'a website could not be opened', allowed.map((r) => r.all).join(''));
+    const files = {
+      Dockerfile: 'FROM node:24-alpine\nWORKDIR /app\nRUN npm install left-pad@1.3.0\nCOPY app.js .\nCMD ["node", "app.js"]\n',
+      'compose.yaml': 'services:\n  api: { build: ., environment: { SAYS: hello from the api } }\n  page: { build: ., ports: ["18080:80"], environment: { SAYS: hello from the page } }\n',
+      'app.js': `const ask = (url, method) => fetch(url, { method }).then(async (r) => (r.ok ? (await r.text()).slice(0, 40) : r.status), (e) => e.message);
+require('http').createServer(async (q, r) => r.end(q.url !== '/all' ? process.env.SAYS : JSON.stringify([await ask('http://api/'), (await ask('https://registry.npmjs.org/left-pad')).slice?.(0, 1), await ask('https://registry.npmjs.org/left-pad', 'PUT'), await ask('https://example.com/')]))).listen(80);\n`,
+    };
+    for (const [file, text] of Object.entries(files)) await inside(strict.name, 'mkdir -p try && printf "%s" "$2" > "try/$1"', file, text);
+    const up = await sbx.script(strict.name, 'cd "$WORKSPACE_DIR/try" && docker compose up -d --build --quiet-pull 2>&1', [], { allowFail: true });
+    ok(up.code === 0, 'it did not build or start', up.stdout.slice(-3000));
+    const got = (await inside(strict.name, 'curl -s --noproxy "*" --retry 9 --retry-delay 1 --retry-all-errors http://localhost:18080/all')).stdout.trim();
+    ok(got === JSON.stringify(['hello from the api', '{', 403, 403]), 'containers can reach too little, or too much', got);
+    ok((await inside(strict.name, 'docker compose -f try/compose.yaml exec -T page node -e "fetch(\'https://registry.npmjs.org/left-pad\').then((r) => console.log(r.status))"')).stdout.trim() === '200', 'a command in a running container has no network');
+    const image = (await inside(strict.name, 'docker image inspect try-page; docker run --rm --entrypoint ls try-page -A /dev; test ! -s /var/log/sandbox-docker.log && echo no-problems')).stdout;
+    ok(!/proxy|sandbox-trusted/i.test(image.split(']\n')[0]) && /sandbox-trusted/.test(image) && /no-problems/.test(image), 'something of the sandbox is in the image', image);
+    ok(Number((await inside(strict.name, 'df -BG --output=size /var/lib/docker | tail -1 | tr -dc 0-9')).stdout) > 50, 'there is not enough room for images');
+    await inside(strict.name, 'docker compose -f try/compose.yaml down -t 1 2>&1; rm -r try');
+  });
+
   await test('A15', 'Ctrl-C in the middle of doctor leaves nothing behind', async (ok) => {
     const canaries = () => fs.readdirSync(os.homedir()).filter((f) => f.startsWith('.sandbox-canary-')).join();
     const start = canaries();

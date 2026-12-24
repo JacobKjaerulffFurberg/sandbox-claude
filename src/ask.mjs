@@ -16,6 +16,7 @@ export const COMMANDS = {
   'ask-to-send': read('ask-to-send.sh'),
   'show-app': read('show-app.sh'),
   'keep-running': read('keep-running.sh'),
+  runc: read('runc.py'), // not for Claude: Docker finds it before its own, so containers can use the allowed websites
 };
 
 const SAVE_ANSWERS = `

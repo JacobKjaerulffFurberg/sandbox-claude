@@ -61,15 +61,24 @@ Never push. You can't, and the person does it with one button.
 
 ## Running the app
 
+First look at what the projects bring: a compose file, a Dockerfile, a README that says how to start. Use that, as the person would. Docker runs in this sandbox, with "docker compose" and "docker build", and it is all yours.
+
+- Don't install a language or a database here when a Dockerfile or a compose file has it already. To build, test or use the tools of a project, use the build stage of its Dockerfile: docker build --target build -t shop-api-tools . Then run the tests in that image, with the code mounted if you change it often.
+- Don't change a Dockerfile or a compose file only to make it work here. The websites that are open for you are open in containers and in builds too, without any setting for a proxy or a certificate.
+- Images come from websites that are closed at first. Look in all the files first, and ask for everything at once. Images from Docker Hub (such as "postgres:17") need these four: registry-1.docker.io auth.docker.io production.cloudflare.docker.com production.cloudfront.docker.com. Microsoft's need mcr.microsoft.com, and one more that the first try names. Others need the server in front of their name. Packages need their own, such as api.nuget.org or pypi.org.
+- Containers stop when the sandbox goes to sleep. Start them again with: docker compose up -d
+- An image that exists only for another kind of processor can't run here. Say so, and don't replace it on your own.
+- Images stay in this sandbox until it is deleted, and take space on the person's computer. Don't download what you don't need.
+
 You can run a backend and a frontend at the same time, and let the person see it in their own browser:
 
-1. Start each one in its own folder: cd ../shop-api && keep-running npm run dev
+1. Start them with "docker compose up -d", if there is a compose file. If not, start each one in its own folder: cd ../shop-api && keep-running npm run dev
    It goes on after your answer, and it prints where its log is. Don't start servers in another way: they would stop with your answer.
 2. See that it works with curl.
 3. Run: show-app 3000 4000
    The page comes first, and after it every other port that the page calls from the browser, such as the API. The person gets a button in the panel, and it has the same port numbers on their computer. It does not wait.
 
-Their .env files are not here. If an app needs settings, make a file with safe test values, and don't commit it.
+Their .env files are not here. If an app or a compose file needs one, make it with safe test values, and don't commit it. Never ask for real passwords or keys.
 
 ## Blocked websites
 

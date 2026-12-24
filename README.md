@@ -156,17 +156,25 @@ If you see a message about `sbx policy approval`, don't use it. It skips the che
 
 ## Profiles
 
-| | strict | web | dotnet |
-|---|---|---|---|
-| In a chat | `/sandbox strict`, or switch **npm and Debian** off | `/sandbox` | |
-| In a terminal | `sandbox terminal` | `sandbox terminal --profile web` | `sandbox terminal --profile dotnet` |
-| Websites | Claude only | Claude, npm, Linux packages | Same as web, plus NuGet |
-| Uploads to those sites | | Blocked | Blocked |
-| Web search | Off | On | On |
-| Old commits | Left out | Current branch only | Current branch only |
-| Node.js | No | Yes | Yes |
+| | strict | web |
+|---|---|---|
+| In a chat | `/sandbox strict`, or switch **npm and Debian** off | `/sandbox` |
+| In a terminal | `sandbox terminal` | `sandbox terminal --profile web` |
+| Websites | Claude only | Claude, npm, Linux packages |
+| Uploads to those sites | | Blocked |
+| Web search | Off | On |
+| Old commits | Left out | Current branch only |
+| Node.js | No | Yes |
 
-The .NET SDK is not included, so `dotnet` is of limited use for now.
+## Your project's own Docker files
+
+There is nothing to set up for a language or a database. If your project has a `Dockerfile` or a `compose.yaml`, Claude uses that, as you would: `docker compose up` works in the sandbox, with your files as they are.
+
+- **You allow the websites it downloads from**, such as Docker Hub and NuGet. Containers and builds can reach what you allowed, and nothing else.
+- **Your `.env` is not in there.** Claude makes one with test values if a compose file needs it. An app that can't start without real passwords needs settings for local use.
+- **Space:** images are downloaded for each sandbox, and take the room they need on your disk, up to 60 GB per sandbox. It comes back when you delete the sandbox, not when Claude deletes an image. To choose another limit, set `DOCKER_SANDBOXES_DOCKER_SIZE`, for example to `100g`, before you make a sandbox.
+- **Memory:** a sandbox uses what its programs need, up to half of your computer's memory. All of it comes back when the sandbox stops, about 30 seconds after the last use.
+- **Doesn't work:** images that exist only for another kind of processor, such as SQL Server on a Mac with an Apple chip.
 
 ## Good to know
 

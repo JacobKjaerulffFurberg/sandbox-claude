@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox unit '));
 process.env.SANDBOX_ROOT = path.join(temp, 'root');
@@ -569,4 +570,35 @@ test('a chat shows its own sandbox, whatever else the project has', async () => 
   assert.equal((await snapshot([root], list, {}, 'mine')).current.name, one);
   assert.equal((await snapshot([root], list, {}, 'other')).current.name, two);
   [one, two].forEach(forgetSandbox);
+});
+
+// Runs in the sandbox, in front of Docker's own runc. Here with a made-up container.
+const PYTHON = ['python3', 'python'].find((p) => spawnSync(p, ['--version']).status === 0);
+test('containers get the network of the sandbox, and what a project sets itself wins', { skip: !PYTHON }, () => {
+  const file = path.join(temp, 'config.json');
+  const env = ['PATH=/bin', 'NO_PROXY=mine', 'JAVA_TOOL_OPTIONS=-Xmx64m', 'EMPTY='];
+  fs.writeFileSync(file, JSON.stringify({ process: { env }, mounts: [{ destination: '/data' }] }));
+  const code = `
+import json, runpy, sys
+m = runpy.run_path(sys.argv[1])
+m["start"].__globals__["java_list"] = lambda: "/list"
+m["change"](sys.argv[2], m["start"])
+print(json.dumps([m["command_of"](a)[0] for a in (["--root", "create", "exec", "x"], ["--systemd-cgroup", "--log=x", "create", "run"], ["--version"], [])]))
+print(m["value_of"](["--bundle=/a"], "--bundle"), m["value_of"](["-p", "/b", "id"], "--process", "-p"))`;
+  const r = spawnSync(PYTHON, ['-c', code, fileURLToPath(new URL('../src/vm/runc.py', import.meta.url)), file], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.trim().split(/\r?\n/), ['["exec", "create", null, null]', '/a /b']);
+  const spec = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const now = Object.fromEntries(spec.process.env.map((e) => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)]));
+  assert.equal(now.NO_PROXY, 'mine');
+  assert.equal(now.EMPTY, '');
+  assert.match(now.no_proxy, /localhost/);
+  assert.match(now.HTTPS_PROXY, /^http:/);
+  assert.match(now.JAVA_TOOL_OPTIONS, /proxyHost.* -Xmx64m$/);
+  assert.deepEqual(spec.mounts.map((m) => m.destination), ['/data', '/dev/sandbox-trusted.crt', '/dev/sandbox-trusted.p12']);
+});
+
+test('Claude uses the Docker files of a project, and there is no special kind for one language', () => {
+  assert.match(guide({ name: 'a-abcd', repoName: 'a' }), /docker compose up -d/);
+  assert.deepEqual(Object.keys(DEFAULT_PROFILES), ['strict', 'web']);
 });

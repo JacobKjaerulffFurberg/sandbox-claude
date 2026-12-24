@@ -37,16 +37,6 @@ export const DEFAULT_PROFILES = {
     deny: CONNECTORS,
     downloadOnly: [DEBIAN, HARDENED_IMAGES],
   },
-  dotnet: {
-    title: '.NET',
-    summary: 'Same as web, plus NuGet downloads. The .NET SDK is not included.',
-    history: 'branch',
-    node: true,
-    webTools: true,
-    allow: [NPM, { host: 'api.nuget.org', access: 'read', why: 'NuGet package index and downloads. UNTESTED: no .NET SDK in the image.' }],
-    deny: CONNECTORS,
-    downloadOnly: [DEBIAN, HARDENED_IMAGES],
-  },
 };
 
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
