@@ -5,6 +5,8 @@ export type Asked = { shown: string; about: string; canGive: boolean; warning?: 
 // project ("project:shop-api"), an app to look at ("app:3000,4000"), or a folder to add files to ("add:/Volumes/team").
 // "change": Claude wants to send data there too. "isOpen": it can read there already.
 export type Request = { name: string; host: string; kind?: 'file' | 'project' | 'app' | 'add'; file?: Asked; about?: string | null; inside?: boolean; change?: boolean; isOpen?: boolean }
+// A request on screen. "did" is what the card says after the answer, "isYes" if that was a yes, and "at" when.
+export type Slot = { one: Request; did: string | null; isYes: boolean; at: number }
 export type Work = { commits: number; unsaved: number }
 // A Git project that Claude has a copy of. "as" is empty for the one that the sandbox was made for.
 export type Project = { as: string; name: string; from: string; branch: string; hasServer: boolean }
@@ -29,7 +31,7 @@ export type Current = {
   projects: Project[]
   apps: { asked: string; port: number; isUp: boolean }[]
   // When Claude last said that it is done, as long as there is something to send.
-  wantsToSend: string | null
+  isWorking?: boolean; wantsToSend: string | null
 }
 export type Usual = { host: string; about: string | null; access: string; inside?: boolean }
 // What "sandbox watch" prints. A line with a problem has nothing else.
@@ -67,9 +69,11 @@ export type Item = {
   checks: { file: string; why: string }[]
   problem: { what: string; next: string } | null
 }
-export type Result = { project: string; branch: string; kind: 'server' | 'project'; url?: string; isMade?: boolean; isNew?: boolean; canSignIn?: boolean; ghProblem?: string; problem?: { what: string; next: string } }
+export type Result = { project: string; branch: string; kind: 'server' | 'project'; url?: string; isMade?: boolean; isNew?: boolean; canSignIn?: boolean; ghProblem?: string; isPushed?: boolean; canPush?: boolean; problem?: { what: string; next: string } }
 // The review in the panel. "off" has what the person leaves out, "seen" the file that is open, "long" the projects with all files shown, and "results" is there after sending.
-export type Review = { name: string; items: Item[]; left: string[]; off: string[]; long: string[]; seen: string | null; results: Result[] | null }
+export type Review = { name: string; items: Item[]; left: string[]; off: string[]; long: string[]; seen: string | null; results: Result[] | null; way: Way }
+// Where work goes that has a server: a pull request, only a branch there, or a branch in the project on this computer.
+export type Way = 'pull' | 'push' | 'save'
 // What "sandbox list --panel" prints, in bytes. "title" is null for a sandbox that this tool did not make. "memory" is null if it could not be measured.
 export type FleetBox = { name: string; isOn: boolean; memory: number | null; disk: number; title: string | null; projects: string[]; made: string | null; isMaking: boolean }
 export type Fleet = { boxes: FleetBox[]; memory: { used: number; total: number }; disk: { used: number; free: number }; shared: number }
@@ -84,6 +88,7 @@ declare module 'claude-code' {
       view: Shaped<View | null>
       note: Shaped<Note | null>
       answering: Shaped<Record<string, string>>
+      slots: Shaped<Slot[]>
       isOn: Shaped<boolean>
       seat: Shaped<Seat | null>
       kind: Shaped<'strict' | 'web'>

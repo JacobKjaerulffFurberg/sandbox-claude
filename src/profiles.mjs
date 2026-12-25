@@ -1,17 +1,15 @@
 import fs from 'node:fs';
 import { paths } from './paths.mjs';
+import { agent } from './agents/index.mjs';
 import { readJson } from './config.mjs';
 import { UserError } from './errors.mjs';
 
 // How a profile works:
 //   allow         sites added for this sandbox. "read" means GET and HEAD only: downloads, not uploads.
-//   deny          sites that Docker's Claude kit opens, and that we close again. Deny always wins.
+//   deny          sites that Docker's setup for the AI tool opens, and that we close again. Deny always wins.
 //   downloadOnly  sites that the kit opens fully, where we block uploads.
 // A download-only site is still not leak-proof: a little data can be hidden in the address itself.
-export const CONNECTORS = [
-  { host: 'mcp-proxy.anthropic.com', label: 'Your connected mail, files and chat', why: 'Route to your Claude connectors (mail, files, chat). A hijacked sandbox must not reach them.' },
-  { host: 'bridge.claudeusercontent.com', label: 'Claude in Chrome on this computer', why: 'Route to Claude in Chrome on your own computer.' },
-];
+export const CONNECTORS = agent.connectors;
 const HARDENED_IMAGES = { host: 'dhi.io', why: 'Docker\'s own Linux packages. npm cannot be installed without it: the Debian version conflicts.' };
 const DEBIAN = { host: 'deb.debian.org', why: 'Linux packages, such as Node.js. Not needed for Claude itself.' };
 const NPM = { host: 'registry.npmjs.org', access: 'read', why: 'Installs npm packages. Test 8 fails without it.' };

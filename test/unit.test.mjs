@@ -18,7 +18,8 @@ const { NAME, newName, slug, stagingPath, saveSandbox, loadState, findSandbox, f
 const { parseHost, getProfile, DEFAULT_PROFILES } = await import('../src/profiles.mjs');
 const { stripCredentials, branchProblem, serverPage } = await import('../src/git.mjs');
 const { canHideCode, holdsKey, holdsLogin, mayHoldLogin, riskOf, looksSecret } = await import('../src/risky.mjs');
-const { guide, managedSettings, ACCOUNT_TOOLS, APP_TOOLS } = await import('../src/managed.mjs');
+const { guide } = await import('../src/guide.mjs');
+const { managedSettings, ACCOUNT_TOOLS, APP_TOOLS, reader, stepOf } = await import('../src/agents/claude.mjs');
 const { findProject, inspectRepo, rememberTogether, usedTogether } = await import('../src/projects.mjs');
 const { describeApp, portsIn } = await import('../src/apps.mjs');
 const { throwawayRepo } = await import('../src/commands/doctor.mjs');
@@ -28,7 +29,6 @@ const { table } = await import('../src/table.mjs');
 const { rank } = await import('../src/pick.mjs');
 const { snapshot } = await import('../src/commands/watch.mjs');
 const { getTools } = await import('../src/config.mjs');
-const { reader, stepOf } = await import('../src/commands/talk.mjs');
 const { forgetSites, typedPath, usualSites } = await import('../src/commands/permissions.mjs');
 const { plan } = await import('../src/commands/setup.mjs');
 const { hasChanged, isStuck } = await import('../src/attach.mjs');
@@ -832,4 +832,37 @@ test('a project remembers what was open in its sandboxes, and starts with what i
   for (const name of ['usual-aaaa', 'other-aaaa']) forgetSandbox(name);
   assert.deepEqual(usualSites('/code/usual').map((s) => s.host), ['api.acme.corp']);
   assert.deepEqual(usualSites('/code/other'), []);
+});
+
+test('websites that Docker opens by itself are closed, unless they are on our lists', async () => {
+  const { strangers } = await import('../src/commands/create.mjs');
+  const { openedByKit } = await import('../src/sbx.mjs');
+  const rule = (resources, more) => ({ scope: 'sandbox:a-abcd', decision: 'allow', editable: false, resource_type: 'network', resources, ...more });
+  const opened = openedByKit([
+    rule(['api.anthropic.com:443', 'platform.claude.com:443', 'mcp-proxy.anthropic.com:443', 'deb.debian.org:80']),
+    rule(['github.com:443', '*.example.org:443', 'github.com:80']),
+    rule(['mine.example'], { editable: true }), // opened by the person
+    rule(['shut.example'], { decision: 'deny' }),
+    rule(['other.example'], { scope: 'sandbox:b-abcd' }),
+    rule(['**'], { resource_type: 'filesystem:read' }),
+  ], 'a-abcd');
+  for (const kind of ['strict', 'web']) assert.deepEqual(strangers(opened, getProfile(kind)), ['github.com', '*.example.org']);
+  // Open for good means that uploads work too. So npm is still a stranger, and gets its own rule.
+  assert.deepEqual(strangers(['registry.npmjs.org'], getProfile('web')), ['registry.npmjs.org']);
+});
+
+test('only src/agents knows how Claude Code works', async () => {
+  const { agent } = await import('../src/agents/index.mjs');
+  const src = path.join(import.meta.dirname, '..', 'src');
+  // What puts the panel in Claude Code, where that is, and which files of a project change what an AI does.
+  const mayKnow = ['commands/install.mjs', 'paths.mjs', 'risky.mjs'];
+  for (const file of fs.readdirSync(src, { recursive: true }).map((f) => f.replaceAll('\\', '/'))) {
+    if (!/\.(mjs|sh|py)$/.test(file) || file.startsWith('agents/') || mayKnow.includes(file)) continue;
+    const found = fs.readFileSync(path.join(src, file), 'utf8').match(/\.claude\b(?!\.)|anthropic|claude\.com|claudeusercontent|claude-code|mcp__|stream-json|--resume/i);
+    assert.equal(found, null, `${file} has ${found}`);
+  }
+  // The same guide for every tool, and it has nothing in it that only Claude Code has.
+  const text = guide({ name: 'a-abcd', repoName: 'a' });
+  assert.ok(agent.files({ name: 'a-abcd', profile: getProfile('web'), repoName: 'a', guide: text }).some(([, value]) => value === text));
+  assert.match(text, /AGENTS\.md/);
 });

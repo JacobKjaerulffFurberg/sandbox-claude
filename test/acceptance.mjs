@@ -333,6 +333,39 @@ try {
   }
 
   if (part === '2') {
+  await test('A25', "A website that Docker's setup opens by itself can be closed, opened to read, opened fully, and closed again", async (ok) => {
+    const { openSite, closeSite } = await import('../src/commands/permissions.mjs');
+    const { strangers } = await import('../src/commands/create.mjs');
+    const { getProfile } = await import('../src/profiles.mjs');
+    const { updateState } = await import('../src/state.mjs');
+    const opened = sbx.openedByKit(await sbx.policyRules(strict.name), strict.name);
+    ok(opened.length > 3 && !strangers(opened, getProfile('strict')).length && !state()[strict.name].kitSites.length, 'Docker opens other websites now. Are they needed? See "needs" in src/agents', opened.join(' '));
+    // One that it does open plays a website that nobody chose.
+    const host = 'claude.com';
+    const from = async () => (await sbx.script(strict.name, 'for m in GET POST; do timeout 15 curl -s -X $m "https://$1/" | head -c 300 | grep -cE "^(Blocked|Approval)"; done', [host], { allowFail: true })).stdout.trim();
+    const say = console.log;
+    console.log = () => {};
+    try {
+      ok((await from()) === '0\n0', 'it was closed at first');
+      updateState((s) => void (s.sandboxes[strict.name].kitSites = [host]));
+      await sbx.setKitHost(strict.name, host, null);
+      ok((await from()) === '1\n1' && !(await sbx.checkHost(host, strict.name)), 'it did not close');
+      await openSite(strict.name, host);
+      const read = await from();
+      ok(read === '0\n1', 'it is not downloads only', read);
+      await openSite(strict.name, host, { upload: true });
+      const full = await from();
+      ok(full === '0\n0', 'uploads do not work after a yes', full);
+      await closeSite(strict.name, host);
+      ok((await from()) === '1\n1', 'it did not close again');
+      await sbx.setKitHost(strict.name, host, 'full');
+      ok((await from()) === '0\n0', 'it is not as before');
+    } finally {
+      console.log = say;
+      // The no stays, or the next tests see a question about it.
+      updateState((s) => void (s.sandboxes[strict.name].kitSites = []));
+    }
+  });
   await test('A23', 'One server inside the network can be opened, to read or to change, and the rest stays closed', async (ok) => {
     const { openSite, closeSite } = await import('../src/commands/permissions.mjs');
     const [realWays, realLookup] = [os.networkInterfaces, dns.lookup];
@@ -635,7 +668,7 @@ try {
     const change = 'for d in . ../shop-api ../Shop_Config; do (cd "$d" && git switch -qc claude/genres && echo genre > genre.txt && git add genre.txt && git commit -q -m "Add genres"); done; echo x > ../shop-api/loose.txt; ask-to-send "Add genres" "Songs have a genre. Thanks @octocat"';
     const vague = await sbx.script(strict.name, `cd "$WORKSPACE_DIR"; ${change}`, [], { allowFail: true });
     ok(vague.code === 1 && ['shop', 'shop-api', 'Shop_Config'].every((one) => vague.stdout.includes(`"${one}: ..."`)), 'Claude did not have to say what changed in each project', vague.stdout);
-    ok(/shows your work/.test((await inside(strict.name, 'ask-to-send "Add genres" "Songs have a genre. Thanks @octocat" "shop: Shows it" "shop-api: Sends it" "Shop_Config: Turns it on"')).stdout), 'Claude could not show its work');
+    ok(/shows that you are done/.test((await inside(strict.name, 'ask-to-send "Add genres" "Songs have a genre. Thanks @octocat" "shop: Shows it" "shop-api: Sends it" "Shop_Config: Turns it on"')).stdout), 'Claude could not show its work');
     ok((await panel()).current.wantsToSend, 'the panel does not know that Claude is done');
     const busy = await cli(['give', strict.name, '--project', '--back=shop-api']);
     ok(busy.code === 1 && /did not send/.test(busy.all), 'a project with new work was taken out', busy.all);
@@ -658,6 +691,32 @@ try {
     const out = await cli(['give', strict.name, '--project', '--back=Shop_Config']);
     ok(!(await panel()).waiting.length, 'the panel asks again for a project that was taken out');
     ok(out.code === 0 && (await panel()).current.projects.map((o) => o.name).join() === 'shop,shop-api' && fs.existsSync(path.join(config.folder, 'README.md')), 'it could not be taken out', out.all);
+  });
+
+  await test('A26', 'The person chooses: a branch that is saved here, a branch that is pushed, or a pull request', async (ok) => {
+    const mine = await project('ways');
+    const { name } = await make(mine.folder, 'web');
+    const see = async () => JSON.parse((await cli(['send', name, '--review'])).stdout).items;
+    const work = async (branch) => {
+      await inside(name, `git switch -qc claude/${branch} && echo ${branch} > ${branch}.txt && git add . && git commit -qm "Add ${branch}"`);
+      return (await see()).at(-1);
+    };
+    const files = async () => [await gitText(mine.folder, ['status', '--porcelain']), await gitText(mine.folder, ['symbolic-ref', '--short', 'HEAD'])].join();
+    const [before, start] = [await files(), await refs(mine.remote)];
+    const one = await work('saved');
+    ok((await cli(['send', name, `--tip=${one.tip}`, '--as=wrong'])).code === 2, 'another word for --as was accepted');
+    const [saved] = JSON.parse((await cli(['send', name, `--tip=${one.tip}`, '--as=save'])).stdout).results;
+    ok(saved.kind === 'project' && saved.canPush && !saved.url && (await gitText(mine.folder, ['rev-parse', 'claude/saved'])) === one.tip, 'it was not saved here', JSON.stringify(saved));
+    ok((await refs(mine.remote)) === start && (await files()) === before, 'saving here changed the server, or the files');
+    ok(!(await see()).length, 'what was saved is offered again');
+    await git(mine.folder, ['push', '-q', '-u', 'origin', 'claude/saved']); // what the panel says to do later
+    const two = await work('pushed');
+    const [pushed] = JSON.parse((await cli(['send', name, `--tip=${two.tip}`, '--as=push'])).stdout).results;
+    ok(pushed.isPushed && !pushed.isMade && (await gitText(mine.remote, ['rev-parse', 'claude/pushed'])) === two.tip, 'the branch was not pushed', JSON.stringify(pushed));
+    const three = await work('typed');
+    const typing = await typed(['send', name], [['cancel: ', 'save']]);
+    ok(typing.code === 0 && (await gitText(mine.folder, ['rev-parse', 'claude/typed'])) === three.tip && !(await refs(mine.remote)).includes('claude/typed'), 'save in the terminal did not work', typing.all);
+    await cli(['remove', name, '--anyway']);
   });
 
   await test('A24', 'New commits come into a sandbox that is used again, and never cost work or mix into the review', async (ok) => {

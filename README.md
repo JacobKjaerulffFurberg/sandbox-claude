@@ -79,7 +79,7 @@ That is all. This chat now works in the sandbox. Type your task, as in any other
 A panel opens beside the chat, and stays up to date:
 
 - **A map** of what the sandbox can reach. Blue is a project, green is open and grey is closed. Click a card to switch it.
-- **Orange** is something Claude asks for. Answer it, and Claude goes on by itself. When it asks for several things, **Yes to all** is one click.
+- **Orange** is something Claude asks for. Answer it, and Claude goes on by itself. When it asks for several things, **Yes to all** is one click. Nothing moves until you have answered them all.
 - **Review and send** shows up when there is new work.
 - **−** and **+** zoom the map out and in.
 
@@ -183,15 +183,22 @@ In a terminal: `sandbox allow NAME api.mycompany.com --inside`, and `--upload` t
 
 ### Get the work out
 
-When Claude is done, the panel shows the work by itself: what the whole change does, and then each project with its own change. Click a file to read what changed in it. Files that can run code or may hold secrets are named first. Leave a project out with its switch.
+When Claude is done, a big green card in the panel says so. Press **Review and send** on it when you are ready. You see what the whole change does, and then each project with its own change. Click a file to read what changed in it. Files that can run code or may hold secrets are named first. Leave a project out with its switch.
 
-Then press **Send**. Each project gets its own branch, never `main`, and a pull request:
+Then choose where it goes. Each project gets its own branch, never `main`:
+
+- **Pull request:** the branch goes to your server, such as GitHub, with a pull request.
+- **Push branch:** the branch goes to your server, and nothing more. You get a link to make a pull request later.
+- **Save here:** a new branch in your project on this computer. Nothing leaves it. Your files don't change. To see the work, type `git switch` and the name of the branch.
+
+A project without a server can only be saved here.
+
+For pull requests:
 
 - **With the GitHub program:** sign in once with `gh auth login`. Then draft pull requests are opened for you, with links to each other.
 - **Without it:** your browser opens the page for the pull request, filled in. Press **Create** there.
-- **A project without a server** gets a new branch on your computer. Your files don't change. To see the work, type `git switch` and the name of the branch.
 
-In a terminal, `sandbox send` does the same. Type `diff` to read the changes, or `send` to send them.
+In a terminal, `sandbox send` does the same. Type `diff` to read the changes, then `send`, `push` or `save`.
 
 ### Change what a sandbox can reach, without the panel
 

@@ -2,6 +2,7 @@
 // computer, so no GitHub login ever enters the VM. Everything that comes from the sandbox is untrusted: it is shown and
 // pushed, but never checked out, built or run here. The exact commits that were shown are the ones that are pushed.
 import * as sbx from './sbx.mjs';
+import { agent } from './agents/index.mjs';
 import { run } from './proc.mjs';
 import { getTools, tool } from './config.mjs';
 import { branchProblem, git, gitList, gitOk, gitText, quote, serverPage, stripCredentials } from './git.mjs';
@@ -120,7 +121,7 @@ async function lookAt(project, work) {
 
 // What Claude wrote about its work with "ask-to-send": a title, the whole change, and what changed in each project.
 const PULL = 'cd "$HOME/.sandbox-pull-request" 2>/dev/null || exit 0; head -c 500 title; printf "\\0"; head -c 12000 text; printf "\\0"; head -c 8000 projects 2>/dev/null; true';
-async function claudesText(name) {
+async function textAbout(name) {
   const [title = '', text = '', projects = ''] = (await sbx.script(name, PULL, [], { allowFail: true })).stdout.split('\0');
   return { title: clean(title.trim().replace(/\s+/g, ' ')).slice(0, 120), text: cleanBlock(text).trim().slice(0, 6000), about: new Map(projects.split('\n').filter((l) => l.includes(':')).map((l) => [loose(l.slice(0, l.indexOf(':'))), clean(l.slice(l.indexOf(':') + 1).trim()).slice(0, 400)])) };
 }
@@ -131,7 +132,7 @@ const calm = (text) => text.replace(/@(?=\w)/g, '@\u200b');
 export async function review(name, box, { branch } = {}) {
   updateState((s) => (s.sandboxes[name].reviewedAt = new Date().toISOString()));
   const pending = await unsentWork(name, box); // also starts the sandbox if it was stopped
-  const said = await claudesText(name);
+  const said = await textAbout(name);
   let hasSent = false;
   const items = (await Promise.all(projectsOf(box).map(async (project) => {
     await fetchWork(name, project);
@@ -140,8 +141,8 @@ export async function review(name, box, { branch } = {}) {
     if (!work.fresh.length) return [];
     const [goal, skipped] = await Promise.all([goalOf(name, project), ownChecks(project.repoPath).catch(() => [])]);
     return Promise.all(work.fresh.map(async (one) => {
-      // The sandbox chose this name. With "claude/" in front it can't be a branch that others use, such as "staging".
-      const target = branch || (one.name.startsWith('claude/') ? one.name : `claude/${one.name}`);
+      // The sandbox chose this name. With "claude/" (agent.branches) in front it can't be a branch that others use, such as "staging".
+      const target = branch || (one.name.startsWith(agent.branches) ? one.name : `${agent.branches}${one.name}`);
       const why = await branchProblem(target, goal.main ?? null);
       const isRewritten = !(await Promise.all(basesOf(project).map((base) => gitOk(project.stagingPath, ['merge-base', '--is-ancestor', base, one.tip])))).some(Boolean);
       const seen = isRewritten ? { commits: [], text: '', files: [], checks: [] } : await lookAt(project, one);
@@ -181,9 +182,9 @@ export async function review(name, box, { branch } = {}) {
   return { items, left, hasSent };
 }
 
-async function pushOne(name, box, item) {
+async function pushOne(name, box, item, kind) {
   const project = projectsOf(box).find((p) => p.as === item.as);
-  if (item.goal.kind === 'project') {
+  if (kind === 'project') {
     // Only a new branch in the project. No file there changes, and nothing is switched.
     const out = `refs/sandbox/out/${item.target}`;
     await git(project.stagingPath, ['update-ref', out, item.tip]);
@@ -209,6 +210,11 @@ const canUseGh = (host) => {
   if (!signedIn.has(host)) signedIn.set(host, gh ? run(gh, ['auth', 'status', '--hostname', host], { allowFail: true }).then((r) => r.code === 0) : Promise.resolve(false));
   return signedIn.get(host);
 };
+// Where the person can make a pull request from a branch themselves.
+function pullPage(project, item) {
+  const url = serverPage(project.origin)?.newPull(item.goal.base, item.target, item.title, [item.text, SIGN].filter(Boolean).join('\n\n').slice(0, 1500));
+  return url ? { url } : {};
+}
 // A draft pull request with the "gh" program, if the person signed in to it. If not, the page to make one, filled in.
 async function openPull(box, item) {
   const page = serverPage(projectsOf(box).find((p) => p.as === item.as).origin);
@@ -225,22 +231,27 @@ async function openPull(box, item) {
   return link ? { url: link, isMade: true, isNew: made.code === 0, repo, text } : { url, ghProblem: clean(made.stderr.trim()).slice(0, 300) };
 }
 
-// Sends what was reviewed, and nothing else: "tips" are the commits that the person saw.
-export async function deliver(name, tips) {
+// Sends what was reviewed, and nothing else: "tips" are the commits that the person saw. "way" is for projects with a server:
+// "pull" for a pull request, "push" for only the branch there, "save" for a branch in the project on this computer.
+export const WAYS = ['pull', 'push', 'save'];
+export async function deliver(name, tips, way = 'pull') {
   const box = loadState().sandboxes[name];
   const chosen = (box.review || []).filter((item) => tips.includes(item.tip) && item.canSend);
   const results = await Promise.all(chosen.map(async (item) => {
     const project = projectsOf(box).find((p) => p.as === item.as);
-    const shown = { project: clean(project.repoName), branch: clean(item.target), kind: item.goal.kind };
-    const pushed = await pushOne(name, box, item);
+    const kind = way === 'save' ? 'project' : item.goal.kind;
+    const shown = { project: clean(project.repoName), branch: clean(item.target), kind, ...(kind !== item.goal.kind ? { canPush: true } : {}) };
+    const pushed = await pushOne(name, box, item, kind);
     if (pushed.code !== 0) return { ...shown, problem: whyRefused(name, item, pushed.stderr) };
     updateState((s) => {
       const p = item.as ? s.sandboxes[name].projects.find((one) => one.as === item.as) : s.sandboxes[name];
       p.sentCommits = [...new Set([...(p.sentCommits || []), item.tip])];
+      if (kind !== item.goal.kind) return; // the server does not have it yet
       p.sentBranches = [...new Set([...(p.sentBranches || []), item.target])];
       p.sentBranch = item.target;
     });
-    return { ...shown, ...(item.goal.kind === 'server' ? await openPull(box, item) : {}) };
+    if (kind === 'server' && way === 'push') return { ...shown, isPushed: true, ...pullPage(project, item) };
+    return { ...shown, ...(kind === 'server' ? await openPull(box, item) : {}) };
   }));
   // Pull requests that belong together say so.
   const made = results.filter((r) => r.isMade);

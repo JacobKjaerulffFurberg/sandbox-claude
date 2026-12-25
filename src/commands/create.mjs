@@ -5,7 +5,8 @@ import * as sbx from '../sbx.mjs';
 import { git } from '../git.mjs';
 import { paths, realPath } from '../paths.mjs';
 import { getProfile } from '../profiles.mjs';
-import { NO_MCP, guide, managedSettings } from '../managed.mjs';
+import { agent } from '../agents/index.mjs';
+import { guide } from '../guide.mjs';
 import { COMMANDS, answersFor, saveAnswers } from '../ask.mjs';
 import { projectRoots } from '../pick.mjs';
 import { copyRepo, factsOf, inspectRepo, projectsOf } from '../projects.mjs';
@@ -85,23 +86,31 @@ async function writeRootFile(name, file, value, mode = '644') {
   const { stdout } = await sbx.script(name, WRITE_ROOT_FILE, [file, mode], { root: true, input: text });
   if (stdout.trim() !== text.trim()) throw new Error(`${path.posix.basename(file)} was not written correctly in the sandbox.`);
 }
-const writeManaged = (name, file, value) => writeRootFile(name, `/etc/claude-code/${file}`, value);
 
-// What Claude knows about its sandbox, and how it asks for a website or a file. Also run when an older sandbox is opened.
-export async function teachClaude(name, box, profile) {
+// What the AI knows about its sandbox, and how it asks for a website or a file. Also run when an older sandbox is opened.
+// AGENTS.md is the name that most AI tools look for. Where a tool looks is in its file in agents/.
+export async function teach(name, box, profile) {
+  const text = guide({ name, repoName: box.repoName, projects: projectsOf(box), hasNode: profile.node });
   await Promise.all([
-    writeManaged(name, 'managed-settings.json', managedSettings({ name, profile, repoName: box.repoName })),
-    writeManaged(name, 'managed-mcp.json', NO_MCP),
-    writeManaged(name, 'CLAUDE.md', guide({ name, repoName: box.repoName, projects: projectsOf(box), hasNode: profile.node })),
-    ...Object.entries(COMMANDS).map(([command, text]) => writeRootFile(name, `/usr/local/bin/${command}`, text, '755')),
+    writeRootFile(name, '/etc/sandbox/AGENTS.md', text),
+    ...agent.files({ name, profile, repoName: box.repoName, guide: text }).map(([file, value]) => writeRootFile(name, file, value)),
+    ...Object.entries(COMMANDS).map(([command, program]) => writeRootFile(name, `/usr/local/bin/${command}`, program, '755')),
     saveAnswers(name, answersFor(box, profile)),
   ]);
 }
 
+// Docker's setup for the AI tool opens websites by itself, and a new version can open more. What is not on our lists is
+// closed again. Returns those websites: the person can still open one, see setKitHost.
+export function strangers(opened, profile) {
+  const known = new Set([...agent.needs, ...[...profile.deny, ...profile.downloadOnly].map((rule) => rule.host)]);
+  return opened.filter((host) => !known.has(host));
+}
+
 // Looks at the finished sandbox from the outside. If any wall is missing, creation fails.
-export async function checkWalls(name, staging, profile) {
-  const closed = ['example.com', ...profile.deny.map((d) => d.host)];
-  const [info, claude, ...open] = await Promise.all([sbx.inspect(name), ...['api.anthropic.com', ...closed].map((host) => sbx.checkHost(host, name))]);
+export async function checkWalls(name, staging, profile, kitSites = []) {
+  // "*.example.org" is tested with a name that it would open.
+  const closed = ['example.com', ...profile.deny.map((d) => d.host), ...kitSites.filter((host) => !profile.allow.some((a) => a.host === host)).map((host) => host.replace(/^\*+/, 'any'))];
+  const [info, works, ...open] = await Promise.all([sbx.inspect(name), ...[agent.mustReach, ...closed].map((host) => sbx.checkHost(host, name))]);
   const mounts = [...(info.host_mounts || []), ...(info.runtime_mounts || [])];
   const only = mounts.length === 1 && mounts[0].read_only === true && realPath(mounts[0].host_path) === realPath(staging);
   if (!only) throw new Error('The sandbox can see folders it should not see.');
@@ -110,7 +119,7 @@ export async function checkWalls(name, staging, profile) {
   closed.forEach((host, i) => {
     if (open[i]) throw new Error(`The sandbox can still reach ${host}.`);
   });
-  if (!claude) throw new Error('The sandbox cannot reach Claude.');
+  if (!works) throw new Error(`The sandbox cannot reach ${agent.name}.`);
 }
 
 async function undo(name) {
@@ -147,13 +156,14 @@ export async function createSandbox(input, { profileName = 'web', quiet = false,
   if (name && usedNames.includes(name)) throw new Error(`The name ${name} was already used.`);
   name ??= newName(repo.repoName, usedNames);
   const staging = stagingPath(name);
-  const branch = `claude/${name}`;
+  const branch = `${agent.branches}${name}`;
   let cleaning = null;
   const cleanUp = () => (cleaning ??= undo(name));
   const finished = onStop(cleanUp);
 
   const sites = [...profile.allow, ...profile.downloadOnly.map((d) => ({ ...d, access: 'read' }))].map(({ host, access }) => ({ host, access }));
   const warnings = [];
+  let kitSites = [];
   const step = quiet ? async (_, work) => work() : ui.steps(profile.node ? 6 : 5);
   try {
     saveSandbox(name, { status: 'creating', repoPath: repo.repoPath, repoName: repo.repoName, createdAt: new Date().toISOString() });
@@ -166,8 +176,11 @@ export async function createSandbox(input, { profileName = 'web', quiet = false,
     await step('Start a sealed-off Linux machine', () => sbx.create({ name, source: staging, deny: profile.deny }));
 
     await step('Set which websites it can reach', async () => {
+      kitSites = strangers(sbx.openedByKit(await sbx.policyRules(name), name), profile);
+      const wanted = new Map(profile.allow.map((rule) => [rule.host, rule.access]));
+      for (const host of kitSites) await sbx.setKitHost(name, host, wanted.get(host) ?? null);
       for (const rule of profile.downloadOnly) await sbx.blockUploads(name, rule.host);
-      for (const rule of profile.allow) await sbx.allowHost(name, rule.host, rule.access);
+      for (const [host, access] of wanted) if (!kitSites.includes(host)) await sbx.allowHost(name, host, access);
     });
 
     if (profile.node) {
@@ -177,14 +190,14 @@ export async function createSandbox(input, { profileName = 'web', quiet = false,
       });
     }
 
-    const vmPath = await step('Set up Claude inside it', async () => {
+    const vmPath = await step(`Set up ${agent.name} inside it`, async () => {
       const found = (await sbx.script(name, PREPARE, [branch, repo.commit, repo.author.name, repo.author.email])).stdout.split('\n').at(-1);
       if (!path.posix.isAbsolute(found.replace(/^[A-Za-z]:/, ''))) throw new Error('The project folder in the sandbox was not found.');
-      await teachClaude(name, { repoName: repo.repoName, vmPath: found, sites }, profile);
+      await teach(name, { repoName: repo.repoName, vmPath: found, sites }, profile);
       return found;
     });
 
-    await step('Check that it is sealed off', () => checkWalls(name, staging, profile));
+    await step('Check that it is sealed off', () => checkWalls(name, staging, profile, kitSites));
 
     const box = {
       status: 'ready',
@@ -195,6 +208,7 @@ export async function createSandbox(input, { profileName = 'web', quiet = false,
       branch,
       ...factsOf(repo),
       sites,
+      kitSites,
       isNetworkClosed: true,
       sentCommits: [],
     };

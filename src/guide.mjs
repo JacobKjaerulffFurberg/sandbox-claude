@@ -1,39 +1,13 @@
+import { agent } from './agents/index.mjs';
 import { clean } from './text.mjs';
 
-// Settings written inside every VM, owned by root. They make Claude calm (no prompts for normal
-// work) and turn off routes back to the user's computer. They are NOT the security boundary:
-// Claude has sudo in the VM. The VM itself and the host-side network rules are the boundary.
-
-// Every tool that isn't built in to Claude Code. A chat window in Claude Desktop brings the app's own tools (your
-// browser, your screen, your terminal) and your account's connectors. Naming them one by one let some through.
-export const APP_TOOLS = ['mcp__*'];
-
-// Tools that act outside the VM through the person's Claude account, such as starting a Claude in the cloud.
-export const ACCOUNT_TOOLS = ['RemoteTrigger', 'SavePlugin', 'SendToProject', 'SendToProjectContext', 'Artifact', 'ArtifactComments', 'ArtifactData', 'ArtifactCheck'];
-
-export function managedSettings({ name, profile, repoName }) {
-  const webTools = ['WebSearch', 'WebFetch'];
-  return {
-    parentSettingsBehavior: 'merge',
-    companyAnnouncements: [
-      `Sandbox ${name} (${profile.title}). You are inside a sealed-off Linux machine with a copy of ${repoName}. Commit your work; the person sends it from their own computer`,
-    ],
-    disableClaudeAiConnectors: true,
-    disableRemoteControl: true,
-    permissions: {
-      // No prompts for everyday work in Desktop chats, without turning on bypass mode in the
-      // Desktop app itself.
-      allow: ['Bash', 'Read', 'Edit', 'Write', 'NotebookEdit', ...(profile.webTools ? webTools : [])],
-      deny: [...APP_TOOLS, ...ACCOUNT_TOOLS, ...(profile.webTools ? [] : webTools)],
-    },
-  };
-}
-
-// What Claude knows about where it is. Without this, it repeats the "sbx policy approval" commands from
+// What the AI in the sandbox knows about where it is, whichever tool it is. Without this, it repeats the "sbx policy approval" commands from
 // the network error, and those skip our checks and our downloads-only rule.
 export const guide = ({ name, repoName, projects = [], hasNode = false }) => `# You are in a sandbox
 
 This is a sealed-off Linux machine with a copy of ${repoName}. The person's own computer can't be reached from here. You can work freely, and ask for more when you need it.
+
+Python 3 is here too.${hasNode ? ' For a quick calculation or a script of your own, get what it needs without asking, only when you need it: sudo apt-get update && sudo apt-get install -y python3-numpy (also python3-pandas, python3-matplotlib and others). pip needs a closed website, so use it only for the project itself.' : ''}
 ${hasNode ? '\nNode.js and npm are here. In the first half minute of a new sandbox they are still being installed: a command that uses them waits by itself.\n' : ''}
 ## Projects
 
@@ -45,7 +19,7 @@ When the person mentions another project of theirs (for example an API, a fronte
 
 ask-for-project shop-api shop-config
 
-Run it in the foreground, with the longest timeout (600000). Give all names at once, as the person said them. It ends by itself and prints where each copy is. If the person says where a project is, use that path: ask-for-project "~/code/shop-api". If a project has a CLAUDE.md, read it before you change anything there.
+Run it in the foreground, with the longest timeout (600000). Give all names at once, as the person said them. It ends by itself and prints where each copy is. If the person says where a project is, use that path: ask-for-project "~/code/shop-api". If a project has an AGENTS.md or a CLAUDE.md, read it before you change anything there.
 
 When a task needs changes in several projects, make them in all of them, and use the same branch name in each.
 
@@ -55,7 +29,7 @@ This sandbox may have been used before, for other tasks and in other chats. Thei
 
 Never push. You can't, and the person does it with one button.
 
-1. For a new task, make a branch with a name that says what it is, the same in every project that you change: git switch -c claude/add-genres
+1. For a new task, make a branch with a name that says what it is, the same in every project that you change: git switch -c ${agent.branches}add-genres
 2. Commit in each project that you changed. Look at git status in each one first.
 3. When a task is finished, or when the person wants a pull request or wants to have the work, run: ask-to-send "Add genres" "What the whole change does, why, and how to test it"
    Keep that to two to four short sentences. When several projects changed, add one short sentence for each, with its name in front: ask-to-send "Add genres" "Each song shows its genre. To test: open the page." "shop: Shows the genre beside the title" "shop-api: Sends the genre with each song"
@@ -138,6 +112,3 @@ Some things don't work here. Say so early and plainly, instead of looking for a 
 
 Servers inside the person's own network or VPN, such as a test API of their company, work like a website: ask-for-website api.their-company.com . The person chooses if you may only read there, or also change things. Before you change anything on such a server, say what you will change: others may use it too. "certificate signed by unknown authority" from the proxy means that the person's computer doesn't trust that server. No answer often means that their VPN is off.
 `;
-
-// An empty list with exclusive control: no MCP servers at all, including Claude in Chrome and ones from the repo.
-export const NO_MCP = { mcpServers: {} };

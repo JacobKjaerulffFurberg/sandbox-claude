@@ -41,8 +41,8 @@ const COMMANDS = {
   send: {
     run: send, max: 1, usage: '[sandbox]',
     about: 'Review the work of all projects in it, push it to its own branch, and open pull requests.',
-    options: { branch: { type: 'string' }, window: { type: 'boolean' }, review: { type: 'boolean' }, tip: { type: 'string', multiple: true }, open: { type: 'boolean' } },
-    help: ['--branch NAME   Use another branch name', '--window        Open the review in a new terminal window'],
+    options: { branch: { type: 'string' }, window: { type: 'boolean' }, review: { type: 'boolean' }, tip: { type: 'string', multiple: true }, as: { type: 'string' }, open: { type: 'boolean' } },
+    help: ['--branch NAME   Use another branch name', '--as push       Only push the branch, without a pull request', '--as save       Only save it as a branch in your project on this computer', '--window        Open the review in a new terminal window'],
     examples: ['sandbox send', 'sandbox send my-app-k3fz --branch fix-login'],
   },
   permissions: {

@@ -3,15 +3,17 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import * as sbx from './sbx.mjs';
+import { agent } from './agents/index.mjs';
 import { keptSize } from './images.mjs';
 import { paths } from './paths.mjs';
 import { platform } from '../platform/index.mjs';
 
 // The Linux that every sandbox starts from. Docker makes a new one now and then, and keeps the old ones. An image that a
 // person saved has another name, and is never counted as old.
-const OURS = /^docker\.io\/(sbx\/claude|library\/sandbox-kit-assembled)[:@]/;
+const BUILT = /^docker\.io\/library\/sandbox-kit-assembled[:@]/;
+const isOurs = (name) => BUILT.test(name) || agent.image.test(name);
 export function sortImages(images) {
-  const mine = images.filter((i) => i.names?.length && i.names.every((n) => OURS.test(n))).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const mine = images.filter((i) => i.names?.length && i.names.every(isOurs)).sort((a, b) => b.created_at.localeCompare(a.created_at));
   // The newest stays, also when nothing uses it: the next sandbox is made from it.
   return { old: mine.filter((i, n) => n > 0 && !i.containers), size: images.reduce((sum, i) => sum + (i.unique_size ?? i.size), 0) };
 }

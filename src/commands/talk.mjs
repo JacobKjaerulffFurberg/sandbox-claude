@@ -7,13 +7,14 @@ import { spawn } from 'node:child_process';
 import { ui } from '../ui.mjs';
 import * as sbx from '../sbx.mjs';
 import { tool } from '../config.mjs';
+import { agent } from '../agents/index.mjs';
 import { atWork, boxToOpen, endTurn, projectRoots, readyBox, sandboxFor, shortName, takeTurn, taskWords, usedFor } from '../pick.mjs';
 import { findSandbox, loadState, saveSandbox, updateState } from '../state.mjs';
-import { clean, cleanBlock, plural } from '../text.mjs';
+import { clean, plural } from '../text.mjs';
 import { UserError, notGit } from '../errors.mjs';
 import { onStop } from '../stop.mjs';
 import { getProfile } from '../profiles.mjs';
-import { createSandbox, leftOut, teachClaude } from './create.mjs';
+import { createSandbox, leftOut, teach } from './create.mjs';
 import { forgetSites, giveProject, openAgain, refreshFiles } from './permissions.mjs';
 import { keepLater } from '../images.mjs';
 import { catchUp, newerCommits, projectsOf, rememberTogether } from '../projects.mjs';
@@ -21,7 +22,6 @@ import { unsentWork } from '../work.mjs';
 import { refresh } from './terminal.mjs';
 
 const CHAT = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const MOST = 6000; // signs of the output of one step
 
 // Runs inside. A message that was stopped may still be at work there, so that one ends first.
 const TALK = `
@@ -32,69 +32,19 @@ if [ -n "$old" ] && grep -q "$id" "/proc/$old/cmdline" 2>/dev/null; then
   kill -INT "$old"; for _ in 1 2 3 4 5 6 7 8 9 10; do [ -d "/proc/$old" ] || break; sleep .3; done; kill -KILL "$old" 2>/dev/null
 fi
 echo $$ > "$mine"
-if ls "$HOME"/.claude/projects/*/"$id".jsonl > /dev/null 2>&1; then set -- --resume "$id" "$@"; else set -- --session-id "$id" "$@"; fi
-exec claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages "$@"
-`;
+${agent.start}`;
 const STOP = `
 old=$(cat "/tmp/sandbox-chat/$1" 2>/dev/null)
 [ -n "$old" ] && grep -q "$1" "/proc/$old/cmdline" 2>/dev/null && kill -INT "$old"
 true
 `;
 
-// What Claude does, in the words of a person: [kind, what it is about].
-export function stepOf(name, input, folder) {
-  const near = (file) => (String(file ?? '').startsWith(`${folder}/`) ? file.slice(folder.length + 1) : file);
-  const short = (value) => clean(String(value ?? '').trim().split('\n')[0]).slice(0, 300);
-  const i = input ?? {};
-  if (name === 'Bash') return ['run', short(i.command)];
-  if (name === 'Read') return ['read', short(near(i.file_path))];
-  if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(name)) return ['edit', short(near(i.file_path ?? i.notebook_path))];
-  if (['Grep', 'Glob'].includes(name)) return ['search', short(i.pattern)];
-  if (['WebFetch', 'WebSearch'].includes(name)) return ['web', short(i.url ?? i.query)];
-  if (['Agent', 'Task'].includes(name)) return ['helper', short(i.description)];
-  return ['step', short(name)];
-}
-
-// In the chat, "/login" would sign in on this computer, not in the sandbox.
-const SIGN_IN = '\n\nThis is about the sandbox. Sign in there once: open a terminal in this project, type `sandbox terminal`, and then `/login`. After that, send your message again.';
-const textIn = (content) => (Array.isArray(content) ? content.map((c) => (c?.type === 'text' ? c.text : `(${c?.type ?? 'nothing'})`)).join('\n') : String(content ?? ''));
-
-// Turns what Claude Code prints into the few things that the panel needs. Helpers of Claude are left out: only the
-// main chat is shown.
-export function reader(folder, emit) {
-  let streamed = false; // whether the text of this reply already came in pieces
-  return (m) => {
-    if (!m || typeof m !== 'object' || m.parent_tool_use_id) return;
-    if (m.type === 'stream_event') {
-      const { type, delta, content_block: block } = m.event ?? {};
-      if (type === 'message_start') streamed = false;
-      if (type === 'content_block_start' && block?.type === 'text') emit({ is: 'block' });
-      if (type === 'content_block_delta' && delta?.type === 'text_delta') {
-        streamed = true;
-        emit({ is: 'text', text: cleanBlock(delta.text) });
-      }
-      if (type === 'message_stop') emit({ is: 'stop' });
-    } else if (m.type === 'assistant') {
-      for (const c of m.message?.content ?? []) {
-        if (c.type === 'tool_use') {
-          const [kind, about] = stepOf(c.name, c.input, folder);
-          emit({ is: 'step', id: clean(c.id).slice(0, 80), kind, about });
-        } else if (c.type === 'text' && !streamed && m.message.model === '<synthetic>') emit({ is: 'block' }, { is: 'text', text: `${cleanBlock(c.text)}${/\/login\b/.test(c.text) ? SIGN_IN : ''}` });
-      }
-    } else if (m.type === 'user') {
-      for (const c of Array.isArray(m.message?.content) ? m.message.content : []) {
-        if (c.type === 'tool_result') emit({ is: 'done', id: clean(c.tool_use_id).slice(0, 80), ok: !c.is_error, text: cleanBlock(textIn(c.content)).slice(0, MOST) });
-      }
-    } else if (m.type === 'result') emit({ is: 'end', ok: !m.is_error });
-  };
-}
-
 async function readInput() {
   const parts = [];
   for await (const part of process.stdin) parts.push(part);
   try {
-    const { text, files = [] } = JSON.parse(Buffer.concat(parts).toString('utf8'));
-    return [...files.map(({ type, mediaType, data }) => ({ type, source: { type: 'base64', media_type: mediaType, data } })), ...(text ? [{ type: 'text', text }] : [])];
+    const { text = '', files = [] } = JSON.parse(Buffer.concat(parts).toString('utf8'));
+    return { text, files };
   } catch {
     throw new UserError('This command is for the sandbox panel. To open Claude in a sandbox yourself, use a terminal.', { next: 'sandbox terminal', code: 2 });
   }
@@ -195,7 +145,7 @@ async function boxFor(folder, options, text, emit) {
     for (const { host, why } of await openAgain(name, options.open)) left.push(`${host} is not open, as it was last time: ${clean(why)} Claude asks for it when it needs it.`);
   }
   const box = readyBox(name);
-  if (others.length) await teachClaude(name, box, getProfile(box.profile)); // so it knows all of them
+  if (others.length) await teach(name, box, getProfile(box.profile)); // so it knows all of them
   saveSandbox(name, { taughtAt: Date.now() });
   if (left.length) emit({ is: 'block' }, { is: 'text', text: `${left.join('\n\n')}\n\n` });
   return name;
@@ -205,16 +155,16 @@ export async function talk(args, options) {
   if (!CHAT.test(options.chat || '')) throw new UserError('--chat needs the id of a chat.', { code: 2 });
   const emit = (...events) => events.forEach((event) => process.stdout.write(`${JSON.stringify(event)}\n`));
   ui.useStderr();
-  const content = await readInput();
-  const name = await boxFor(path.resolve(args[0] || '.'), options, content.findLast((c) => c.type === 'text')?.text, emit);
+  const message = await readInput();
+  const name = await boxFor(path.resolve(args[0] || '.'), options, message.text, emit);
   try {
-    await answer(name, content, options, emit);
+    await answer(name, message, options, emit);
   } finally {
     endTurn(name);
   }
 }
 
-async function answer(name, content, options, emit) {
+async function answer(name, message, options, emit) {
   const box = readyBox(name);
   // Today's rules and answers, now and then: a sandbox can be older than this program.
   if (!(Date.now() - box.taughtAt < 10 * 60000)) {
@@ -226,8 +176,7 @@ async function answer(name, content, options, emit) {
   saveSandbox(name, { openedAt: new Date().toISOString() });
   emit({ is: 'in', name });
 
-  const extra = [...(/^[\w.[\]-]{1,60}$/.test(options.model || '') ? ['--model', options.model] : []), ...(/^(?:low|medium|high|xhigh|max)$/.test(options.effort || '') ? ['--effort', options.effort] : [])];
-  const child = spawn(tool('sbx'), ['exec', '--no-progress', '-i', '-w', box.vmPath, name, 'bash', '-c', TALK, 'sandbox', options.chat, ...extra], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  const child = spawn(tool('sbx'), ['exec', '--no-progress', '-i', '-w', box.vmPath, name, 'bash', '-c', TALK, 'sandbox', options.chat, ...agent.choicesOf(options)], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
   const finished = onStop(async () => {
     await sbx.script(name, STOP, [options.chat], { allowFail: true, timeout: 10000 });
     child.kill();
@@ -236,8 +185,8 @@ async function answer(name, content, options, emit) {
   let said = '';
   child.stderr.on('data', (d) => (said = (said + d).slice(-2000)));
   child.stdin.on('error', () => {});
-  child.stdin.end(`${JSON.stringify({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, session_id: '' })}\n`);
-  const read = reader(box.vmPath, (...events) => {
+  child.stdin.end(agent.message(message));
+  const read = agent.reader(box.vmPath, (...events) => {
     ended ||= events.some((e) => e.is === 'end');
     emit(...events);
   });
@@ -246,7 +195,7 @@ async function answer(name, content, options, emit) {
     try {
       read(JSON.parse(line));
     } catch {
-      // Not a line of Claude Code. Anything in the sandbox could print here.
+      // Not a line of the AI tool. Anything in the sandbox could print here.
     }
   }
   finished();

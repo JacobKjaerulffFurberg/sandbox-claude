@@ -96,7 +96,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(await ui.find({ type: 'Input' })).toBe(undefined)
     expect(await ui.find({ key: 'close-shop-k3fz deb.debian.org' })).toBe(undefined)
     for (const key of ['allow-shop-k3fz icanhazdadjoke.com', 'close-shop-k3fz pypi.org', 'reopen-shop-k3fz ads.example']) {
-      await seen.clock.advance(1500)
+      await seen.clock.advance(4000)
       await ui.press({ key })
     }
     expect(commands(seen)).toEqual(['allow shop-k3fz icanhazdadjoke.com', 'block shop-k3fz pypi.org', 'allow shop-k3fz ads.example'])
@@ -111,7 +111,7 @@ test('a no is sent as a no', async ($, on) => {
   await seen.clock.advance(1500)
   await ui.press({ key: 'refuse-shop-k3fz icanhazdadjoke.com' })
   expect(commands(seen)).toEqual(['block shop-k3fz icanhazdadjoke.com'])
-  await has(ui, /stays closed/)
+  await has(ui, /^✕ Stays closed$/)
   await ui.unmount()
 })
 
@@ -124,14 +124,14 @@ test('the name of every button says what it is about', async ($, on) => {
     ['refuse-shop-k3fz icanhazdadjoke.com', 'Keep closed: icanhazdadjoke.com'],
     ['close-shop-k3fz pypi.org', 'Close pypi.org. Now: Downloads only'],
     ['reopen-shop-k3fz ads.example', 'Allow ads.example. Now: You said no'],
-    ['send', 'Review and send'],
+    ['send', 'New work, not sent yet, 3 new commits: Review and send'],
   ]) expect((await ui.find({ key }))?.props.label).toBe(label)
   // People who use their voice say the text they see, so it has to be in the name.
   // On a card that is the name on it, not the small words under the name.
   for (const { props, text } of await ui.findAll({ type: 'Button' })) {
     const label = String(props.label).toLowerCase()
     if (!props.plain) expect(label).toContain(text.toLowerCase())
-    else expect(['all', 'pypi.org', 'ads.example', 'review and send'].some(name => text.toLowerCase().startsWith(name) && label.includes(name))).toBe(true)
+    else expect(['all', 'pypi.org', 'ads.example', 'new work, not sent yet'].some(name => text.toLowerCase().startsWith(name) && label.includes(name))).toBe(true)
   }
   await ui.unmount()
 })
@@ -142,10 +142,9 @@ test('a press right after the list moved does nothing', async ($, on) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'allow-shop-k3fz icanhazdadjoke.com' })
   expect(commands(seen)).toEqual([])
-  await has(ui, /The list just changed/)
+  expect(seen.toasts.at(-1)).toMatch(/The list just changed/) // it floats, so it moves nothing itself
   await seen.clock.advance(1000)
   await ui.press({ key: 'allow-shop-k3fz icanhazdadjoke.com' })
-  await ui.press({ key: 'close-shop-k3fz pypi.org' }) // the second half of a double click
   expect(commands(seen)).toEqual(['allow shop-k3fz icanhazdadjoke.com'])
   await ui.unmount()
 })
@@ -171,7 +170,9 @@ test('after an answer, the keyboard goes to a harmless button, never to Allow fo
   await seen.clock.advance(100)
   await has(ui, /Waiting for you \(1\)/)
   await seen.clock.advance(100)
-  expect(seen.focus.at(-1)).toBe('ok')
+  expect(seen.focus.at(-1)).toBe('refuse-shop-k3fz b.example')
+  await ui.press({ key: 'refuse-shop-k3fz b.example' }) // one Enter too many
+  expect(commands(seen)).toEqual(['allow shop-k3fz a.example'])
   await ui.unmount()
 })
 
@@ -405,7 +406,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     const seen = engine(on, [{ ...calm, current: { ...box, work, projects: [...box.projects, api], apps: [{ asked: 'app:3000,4000', port: 3000, isUp: true }] }, waiting: [more('app:5173', 'app', 'localhost:5173', 'An app in the sandbox')] }])
     await begin($, seen, surface)
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ key: 'send' }))?.props.label).toBe('Review and send (2 projects)')
+    expect((await ui.find({ key: 'send' }))?.props.label).toBe('New work, not sent yet, 5 new commits in 2 projects: Review and send')
     for (const words of [/2 new commits/, /3 new commits/, /^shop-api/, /^localhost:3000/, /running/i, /something to show you/]) await has(ui, words)
     for (const key of ['give-shop-k3fz app:3000,4000', 'back-shop-k3fz app:3000,4000', 'give-shop-k3fz app:5173', 'out-shop-k3fz shop-api']) {
       await seen.clock.advance(1500)
@@ -425,18 +426,24 @@ for (const surface of ['desktop', 'terminal'] as const) {
     const seen = engine(on, [calm, { ...calm, current: { ...box, wantsToSend: '2026-12-23T10:00:00Z' } }], { run: (argv: string[]) => ({ exitCode: 0, stderr: '', stdout: JSON.stringify(argv.includes('--review') ? { name: box.name, items, left: ['shop: 1 uncommitted file'] } : { results }) }) })
     await begin($, seen, surface)
     const ui = await $.ui.mount({ ...PANE, surface })
+    // It says so clearly, and opens nothing by itself.
+    await has(ui, /^Claude is finished$/)
+    await has(ui, /^Your next step: look at 3 new commits, and send it$/)
+    expect(commands(seen)).toEqual([])
+    expect(seen.toasts.at(-1)).toMatch(/Claude is finished/)
+    await ui.press({ key: 'send' })
     for (const words of [/^Review and send \(3 projects\)$/, /^shop-api$/, /^This is new in shop-api\.$/, /^This is new in shop-config\.$/, /^Pull request to main, 1 commit$/, /New branch in your project/, /ci\.yml runs in GitHub Actions/, /^Add genres$/, /Not committed, so not sent: shop: 1 uncommitted file/]) await has(ui, words)
     expect((await ui.findAll({ type: 'Text', text: /^Each song has a genre now\.$/ })).length).toBe(1) // the same text for all, said once
     expect(await ui.find({ type: 'Code' })).toBe(undefined)
     await ui.press({ key: 'file-shop:claude/x server.js' })
     expect((await ui.find({ type: 'Code' }))?.props.source).toContain('+new')
-    expect((await ui.find({ key: 'review-send' }))?.text).toBe('Send all 3')
+    expect((await ui.find({ key: 'review-send' }))?.props.label).toMatch(/: Send all 3$/)
     await ui.press({ key: 'review-send' }) // it just came up, so this may be a slip
     expect(commands(seen)).toEqual(['send shop-k3fz --review'])
     await seen.clock.advance(1500)
     await ui.press({ key: 'off-shop-api:claude/x' })
     await ui.press({ key: 'review-send' })
-    expect(commands(seen).at(-1)).toBe('send shop-k3fz --tip=tip-shop --tip=tip-shop-config --open')
+    expect(commands(seen).at(-1)).toBe('send shop-k3fz --tip=tip-shop --tip=tip-shop-config --as=pull --open')
     for (const words of [/draft pull request is open/, /git switch claude\/x/]) await has(ui, words)
     expect((await ui.find({ type: 'Link' }))?.props.href).toBe('https://github.com/me/shop/pull/7')
     await ui.press({ key: 'review-close' })
@@ -733,3 +740,75 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.unmount()
   })
 }
+
+test('fast answers, one after the other: no button moves until all are answered', async ($, on) => {
+  let go: (() => void)[] = []
+  const pause = () => new Promise<void>(resolve => void go.push(resolve))
+  const openNow = (...hosts: string[]) => ({ ...box, open: [...box.open, ...hosts.map(host => ({ host, access: 'read', canClose: true }))] })
+  const seen = engine(on, [asks('a.example', 'b.example', 'c.example'), pause, { ...asks('b.example', 'c.example', 'd.example'), current: openNow('a.example') }, pause, { ...calm, current: openNow('a.example', 'b.example', 'c.example', 'd.example') }])
+  await begin($, seen, 'desktop')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // Every card of the map from the top, with its height.
+  const hosts = async () => (await ui.findAll({ type: 'Text', text: /^[a-d]\.example$/ })).map((one: any) => one.text)
+  const heights = async () => (await ui.findAll({ type: 'Box' })).map((one: any) => one.props.height).filter((h: unknown) => typeof h === 'number')
+  await seen.clock.advance(1500)
+  const before = await heights()
+  await ui.press({ key: 'allow-shop-k3fz a.example' })
+  await ui.press({ key: 'refuse-shop-k3fz b.example' }) // at once, without a pause
+  expect(commands(seen)).toEqual(['allow shop-k3fz a.example', 'block shop-k3fz b.example'])
+  expect(await heights()).toEqual(before)
+  expect(await hosts()).toEqual(['a.example', 'b.example', 'c.example'])
+  for (const words of [/^✓ Open$/, /^✕ Stays closed$/, /Waiting for you \(1\)/]) await has(ui, words)
+  expect(await ui.find({ key: 'ok' })).toBe(undefined) // no message that pushes the list down
+  // Another request comes, below the others. The ones above can still be answered at once.
+  go[0]!()
+  await seen.clock.advance(10)
+  expect(await hosts()).toEqual(['a.example', 'b.example', 'c.example', 'd.example'])
+  await ui.press({ key: 'allow-shop-k3fz c.example' })
+  await ui.press({ key: 'allow-shop-k3fz d.example' })
+  expect(commands(seen).slice(2)).toEqual(['allow shop-k3fz c.example', 'allow shop-k3fz d.example'])
+  await has(ui, /^All answered/)
+  go[1]!()
+  await seen.clock.advance(10)
+  await has(ui, /^All answered/)
+  // Only then the list is put in order.
+  await seen.clock.advance(3000)
+  await hasNot(ui, /^All answered/)
+  expect(await ui.find({ key: 'close-shop-k3fz a.example' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a request that did not work stays, with its buttons, and can come back after an answer', async ($, on) => {
+  const seen = engine(on, [asks('a.example', 'b.example')], { run: (argv: string[]) => ({ exitCode: argv.includes('a.example') ? 1 : 0, stdout: '', stderr: argv.includes('a.example') ? 'Error: no VPN' : '' }) })
+  await begin($, seen, 'desktop')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await seen.clock.advance(1500)
+  await ui.press({ key: 'allow-shop-k3fz a.example' })
+  await has(ui, /^Problem: no VPN/)
+  expect(await ui.find({ key: 'allow-shop-k3fz a.example' })).toBeDefined()
+  await has(ui, /Waiting for you \(2\)/)
+  await ui.unmount()
+})
+
+for (const surface of ['desktop', 'terminal'] as const) test(`${surface}: work with a server goes there as a pull request or only a branch, or stays on this computer`, async ($, on) => {
+  const item = { id: ':claude/x', project: 'shop', branch: 'claude/x', tip: 't1', goal: { kind: 'server', where: 'github.com/me/shop', base: 'main' }, isUpdate: false, baseToo: false, title: 'Add genres', text: '', about: '', commits: ['0a3030b  Show it'], files: [], checks: [], problem: null }
+  const seen = engine(on, [{ ...calm, current: { ...box, wantsToSend: '2026-12-23T10:00:00Z' } }], { run: (argv: string[]) => ({ exitCode: 0, stderr: '', stdout: JSON.stringify(argv.includes('--review') ? { name: box.name, items: [item], left: [] } : { results: [{ project: 'shop', branch: 'claude/x', kind: 'server', isPushed: true, url: 'https://github.com/me/shop/compare/x' }] }) }) })
+  await begin($, seen, surface)
+  const ui = await $.ui.mount({ ...PANE, surface })
+  await ui.press({ key: 'send' })
+  const word = async () => String((await ui.find({ key: 'review-send' }))?.props.label).split(': ').at(-1)
+  expect(await word()).toBe('Send pull request')
+  await ui.press({ key: 'way-save' })
+  expect(await word()).toBe('Save as a branch')
+  for (const words of [/Nothing leaves this computer/, /^New branch in your project/]) await has(ui, words)
+  await ui.press({ key: 'way-push' })
+  expect(await word()).toBe('Push the branch')
+  await has(ui, /^New branch on github\.com/)
+  await seen.clock.advance(1500)
+  await ui.press({ key: 'review-send' })
+  expect(commands(seen).at(-1)).toBe('send shop-k3fz --tip=t1 --as=push --open')
+  await has(ui, /^Pushed, as the branch claude\/x\.$/)
+  await ui.press({ key: 'review-close' })
+  expect((await ui.find({ key: 'send' }))?.props.label).toMatch(/^Claude is finished, Your next step/)
+  await ui.unmount()
+})

@@ -38,6 +38,13 @@ export function cube(isRunning: boolean, size: number) {
   ).replace('width="96" height="96"', `width="${size}" height="${size}"`)
 }
 
+// The same, for something that waits for the person: white, with a ring that grows and fades.
+export const beat = (size: number) =>
+  svg(32, 32, `<style>@media (prefers-reduced-motion:no-preference){.ring{animation:r 1.8s ease-out infinite;transform-origin:16px 16px}@keyframes r{from{r:10px;opacity:.9}to{r:15.5px;opacity:0}}}</style><circle class="ring" cx="16" cy="16" r="13" stroke="#fff" stroke-width="1.6" opacity=".6"/><circle cx="16" cy="16" r="10" fill="#fff"/><path d="M11.6 16.4l3 3 5.9-6.3" stroke="#17734a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`).replace('width="32" height="32" fill', `width="${size}" height="${size}" fill`)
+// A green circle with a check in it.
+export const done = (size: number) =>
+  svg(24, 24, `<circle cx="12" cy="12" r="11" fill="${TINT.open}"/><path d="M7.2 12.4l3.2 3.2 6.4-6.8" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`).replace('width="24" height="24" fill', `width="${size}" height="${size}" fill`)
+
 // The first letter of a website, on a colour of its own. No picture is fetched from anywhere.
 export function badge(host: string, size: number) {
   const parts = host.split('.')

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ui } from '../ui.mjs';
 import { paths } from '../paths.mjs';
-import { projectRoots, readyBox, sandboxFor, usedFor } from '../pick.mjs';
+import { busyWith, projectRoots, readyBox, sandboxFor, usedFor } from '../pick.mjs';
 import { getProfile } from '../profiles.mjs';
 import * as sbx from '../sbx.mjs';
 import { loadState } from '../state.mjs';
@@ -50,7 +50,7 @@ export async function snapshot(roots, list, work = {}, chat = null, up = null) {
     project,
     making,
     current: { name, isMine, newer, used: usedFor(box), busy: busy && { about: busy.about, isTerminal: !busy.chat }, title: getProfile(seen.profile).title, running, open: seen.open, refused: seen.refused, files: seen.files.map(({ shown, as, canClose, canAdd, isAway }) => ({ shown, as, canClose, ...(canAdd ? { canAdd } : {}), ...(isAway ? { isAway } : {}) })), work: work[name] ?? null,
-      projects: seen.projects, wantsToSend: running ? seen.wantsToSend : null, apps: seen.apps.map(({ asked, since, ports }) => ({ asked, since, port: ports[0], isUp: running && (up?.includes(ports[0]) ?? false) })) },
+      projects: seen.projects, wantsToSend: seen.wantsToSend, ...(busyWith(sandboxes[name])?.chat ? { isWorking: true } : {}), apps: seen.apps.map(({ asked, since, ports }) => ({ asked, since, port: ports[0], isUp: running && (up?.includes(ports[0]) ?? false) })) },
     waiting: waiting.sort((a, b) => a.first - b.first).map(({ first, ...one }) => one),
   };
 }

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { OWN_NETWORK, closedWithout } from './network.mjs';
 import { GIT_SITES } from './sites.mjs';
+import { agent } from './agents/index.mjs';
 import { run } from './proc.mjs';
 import { tool } from './config.mjs';
 import { UserError } from './errors.mjs';
@@ -23,7 +24,7 @@ export async function create({ name, source, deny }) {
   // A size that the person chose for Docker Sandboxes stays.
   const isChosen = process.env.DOCKER_SANDBOXES_DOCKER_SIZE || (await settings())['sandbox.disk.dockerVolume'];
   const env = isChosen ? {} : { DOCKER_SANDBOXES_DOCKER_SIZE: DOCKER_DISK };
-  return sbx(['create', '--clone', '--no-progress', '--no-input', '--skills', 'off', ...denied, '--name', name, 'claude', source], { timeout: 420000, env });
+  return sbx(['create', '--clone', '--no-progress', '--no-input', '--skills', 'off', ...denied, '--name', name, agent.kit, source], { timeout: 420000, env });
 }
 
 // Folders of this computer that are attached to the sandbox. See attach.mjs.
@@ -62,8 +63,8 @@ export const remove = (name) => sbx(['rm', '--force', name], { timeout: 180000 }
 export const stop = (name) => sbx(['stop', name]);
 export const attach = (name, extra = []) => sbx(['run', '--name', name, ...extra], { inherit: true, allowFail: true });
 
-// True if there is a Claude chat in this sandbox that can be continued.
-export const hasChat = async (name) => (await script(name, 'ls "$HOME"/.claude/projects/*/*.jsonl > /dev/null 2>&1', [], { allowFail: true })).code === 0;
+// True if there is a chat in this sandbox that can be continued.
+export const hasChat = async (name) => (await script(name, agent.hasChat, [], { allowFail: true })).code === 0;
 
 export async function allowHost(name, host, access) {
   const rule = ['policy', 'allow', 'network', '--sandbox', name, host];
@@ -97,6 +98,20 @@ export async function closeOwnNetwork(name, open = []) {
 
 export const blockUploads = (name, host) =>
   sbx(['policy', 'deny', 'network', '--sandbox', name, '--method', 'POST,PUT,PATCH,DELETE', host]);
+
+// The websites that Docker's own setup for the AI tool opened in this sandbox. Those rules can't be changed or removed.
+export const openedByKit = (rules, name) => [
+  ...new Set(rules.filter((r) => r.scope === `sandbox:${name}` && r.decision === 'allow' && !r.editable && /^(network|http)/.test(r.resource_type)).flatMap((r) => r.resources).map((host) => host.replace(/:\d+$/, ''))),
+];
+
+// So for such a website only our own rules on top change: closed (null), downloads only ("read"), or nothing ("full").
+// First the new rule, then away with the old ones.
+export async function setKitHost(name, host, access) {
+  const before = (await policyRules(name)).filter((r) => r.scope === `sandbox:${name}` && r.editable && r.decision === 'deny' && r.resources?.length === 1 && r.resources[0] === host);
+  if (access === 'read') await blockUploads(name, host);
+  if (!access) await sbx(['policy', 'deny', 'network', '--sandbox', name, host]);
+  for (const rule of before) await sbx(['policy', 'rm', 'network', '--force', '--sandbox', name, '--id', rule.id]);
+}
 
 export async function checkHost(host, name) {
   const scope = name ? ['--sandbox', name] : [];

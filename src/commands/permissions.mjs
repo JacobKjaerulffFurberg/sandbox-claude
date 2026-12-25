@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ui } from '../ui.mjs';
 import * as sbx from '../sbx.mjs';
+import { agent } from '../agents/index.mjs';
 import { chooseSandbox, readyBox, runningNames } from '../pick.mjs';
 import { loadState, settle, updateState } from '../state.mjs';
 import { answersFor, saveAnswers } from '../ask.mjs';
@@ -24,8 +25,8 @@ import { realPath } from '../paths.mjs';
 import { tilde } from '../self.mjs';
 import { Cancelled, UserError } from '../errors.mjs';
 
-// Claude Code tries these by itself, and works without them. The third one is its own usage log, the last one that of .NET.
-const OWN_CALLS = new Set(['raw.githubusercontent.com', 'api.github.com', 'http-intake.logs.us5.datadoghq.com', 'dc.services.visualstudio.com']);
+// Tried by programs themselves, which work without them. This one is the usage log of .NET.
+const OWN_CALLS = new Set([...agent.ownCalls, 'dc.services.visualstudio.com']);
 const DOWNLOADS = 'downloads only';
 
 // Skips internal names and IP addresses, which nobody can or should open.
@@ -242,8 +243,11 @@ export async function openSite(name, input, { upload = false, inside = false } =
   else if (upload) ui.warn(`With --upload, anything Claude can read in the sandbox could be sent to ${host}.`);
   const others = insideOf({ sites: (box.sites || []).filter((s) => s.host !== host) });
   if (!box.isNetworkClosed || mine.length) await sbx.closeOwnNetwork(name, [...others, ...mine]);
-  if (box.sites?.some((s) => s.host === host)) await sbx.closeHost(name, host); // else the downloads-only rule stays in force
-  await sbx.allowHost(name, host, upload && mine.length ? 'change' : access);
+  if (box.kitSites?.includes(host)) await sbx.setKitHost(name, host, access);
+  else {
+    if (box.sites?.some((s) => s.host === host)) await sbx.closeHost(name, host); // else the downloads-only rule stays in force
+    await sbx.allowHost(name, host, upload && mine.length ? 'change' : access);
+  }
   updateState((s) => {
     s.sandboxes[name].isNetworkClosed = true;
     const sites = s.sandboxes[name].sites || [];
@@ -264,7 +268,7 @@ export async function closeSite(name, input) {
     throw new UserError(`${host} comes with every ${getProfile(box.profile).title.toLowerCase()} sandbox and can't be closed on its own.`, { next: 'For a sandbox without it: sandbox terminal --new' });
   }
   const wasOpen = box.sites?.some((s) => s.host === host);
-  if (wasOpen) await sbx.closeHost(name, host);
+  if (wasOpen) await (box.kitSites?.includes(host) ? sbx.setKitHost(name, host, null) : sbx.closeHost(name, host));
   if (box.sites?.some((s) => s.host === host && s.inside)) await sbx.closeOwnNetwork(name, insideOf({ sites: box.sites.filter((s) => s.host !== host) }));
   updateState((s) => {
     const b = s.sandboxes[name];

@@ -41,7 +41,7 @@ finish() {
       else echo "There is no $path on their computer. Ask them for the right name, or ask for the folder it is in."; fi
       exit 1 ;;
     yes\ *)
-      if [ -n "$kind" ]; then echo "$path is here now: ${1#yes * }  It is your own copy, so you can change it. If it has a CLAUDE.md, read that first."
+      if [ -n "$kind" ]; then echo "$path is here now: ${1#yes * }  It is your own copy, so you can change it. If it has an AGENTS.md or a CLAUDE.md, read that first."
       else echo "You can read it here: ${1#yes * }"; fi
       exit 0 ;;
   esac

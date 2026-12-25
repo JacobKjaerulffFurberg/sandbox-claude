@@ -2,8 +2,8 @@
 // here comes from the sandbox: it is only text, and the changes are drawn by the app itself.
 import type { RenderElement } from 'claude-code'
 
-import type { Item, Result, Review } from '../types'
-import { ICONS, TINT, toggle } from './art'
+import type { Item, Result, Review, Way } from '../types'
+import { beat, done, ICONS, TINT, toggle } from './art'
 
 const COMMITS = 6
 const FILES = 40
@@ -11,9 +11,10 @@ const FEW = 5 // so many files of a project are there at once. The others come w
 export const chosen = (review: Review) => review.items.filter(one => !one.problem && !review.off.includes(one.id))
 
 // What the big button does, in words.
-export function sendWords(items: Item[]) {
-  const pulls = items.filter(one => one.goal.kind === 'server')
+export function sendWords(items: Item[], way: Way) {
+  const pulls = way === 'save' ? [] : items.filter(one => one.goal.kind === 'server')
   const n = items.length
+  if (pulls.length === n && way === 'push') return n === 1 ? 'Push the branch' : `Push ${n} branches`
   if (pulls.length < n) return pulls.length ? `Send all ${n}` : n === 1 ? 'Save as a branch' : `Save ${n} branches`
   if (pulls.every(one => one.isUpdate)) return n === 1 ? 'Send the update' : `Send ${n} updates`
   return n === 1 ? 'Send pull request' : `Send ${n} pull requests`
@@ -30,12 +31,72 @@ type Tools = {
   close: () => Promise<unknown>
 }
 
+// The one thing to do now: big and green, with what it is about, and the word to press at the right. "isLoud" is for when
+// the person has to do something now: solid green, with a circle that beats.
+export function bigButton({ ui, isDesktop, keys }: Pick<Tools, 'ui' | 'isDesktop' | 'keys'>, key: string, title: string, about: string, word: string, onPress: () => Promise<unknown>, isLoud = false) {
+  const { Box, Text, Button, Svg } = ui
+  const label = `${title}, ${about}: ${word}`
+  keys.push(key)
+  if (!isDesktop) {
+    return (
+      <Box key={`big-${key}`} flexDirection="column" borderStyle="round" borderColor="success" paddingX={1}>
+        <Text bold color="success" wrap="wrap">{title}</Text>
+        <Text wrap="wrap">{about}</Text>
+        <Box><Button key={key} variant="primary" label={label} onPress={onPress}>{word}</Button></Box>
+      </Box>
+    )
+  }
+  if (isLoud) {
+    return (
+      <Button key={key} plain label={label} onPress={onPress}>
+        <Box key={`face-${key}`} flexDirection="column" gap={1} borderStyle="round" padding={1.6} borderColor={LOUD.edge} backgroundColor={LOUD.back} hover={{ backgroundColor: LOUD.over }}>
+          <Box alignItems="center" gap={1.2}>
+            <Box flexShrink={0}><Svg source={beat(56)} alt="" /></Box>
+            <Box flexDirection="column" flexShrink={1} minWidth={0}>
+              <Text weight="semibold" size="title" color="#ffffff" wrap="wrap">{title}</Text>
+              <Text color="#e3f7ec" wrap="wrap">{about}</Text>
+            </Box>
+          </Box>
+          <Box justifyContent="center" alignItems="center" borderStyle="round" borderColor="#ffffff" backgroundColor="#ffffff" padding={0.7}>
+            <Text weight="semibold" color={LOUD.back}>{`${word}  →`}</Text>
+          </Box>
+        </Box>
+      </Button>
+    )
+  }
+  return (
+    <Button key={key} plain label={label} onPress={onPress}>
+      <Box key={`face-${key}`} justifyContent="space-between" alignItems="center" gap={1} borderStyle="round" paddingX={1.4} paddingY={1.2} borderColor={TINT.open} backgroundColor={`${TINT.open}2e`} hover={{ backgroundColor: `${TINT.open}4d` }}>
+        <Box alignItems="center" gap={1} flexShrink={1} minWidth={0}>
+          <Box flexShrink={0}><Svg source={done(38)} alt="" /></Box>
+          <Box flexDirection="column" flexShrink={1} minWidth={0}>
+            <Text weight="semibold" size="heading" wrap="wrap">{title}</Text>
+            <Text dimColor wrap="wrap">{about}</Text>
+          </Box>
+        </Box>
+        <Box flexShrink={0} alignItems="center" gap="xs" borderStyle="round" borderColor={TINT.open} backgroundColor={`${TINT.open}80`} paddingX={1} paddingY={0.3}>
+          <Text weight="semibold">{word}</Text>
+          <Svg source={ICONS.folded} alt="" />
+        </Box>
+      </Box>
+    </Button>
+  )
+}
+
+const LOUD = { back: '#17734a', over: '#1b8657', edge: '#4fd69a' }
+const WAYS: [Way, string, string][] = [
+  ['pull', 'Pull request', 'Pushes the branch, and opens a pull request'],
+  ['push', 'Push branch', 'The branch goes to the server, without a pull request'],
+  ['save', 'Save here', 'A branch in your project. Nothing leaves this computer'],
+]
+
 export function drawReview(review: Review, { ui, isDesktop, button, keys, change, send, close }: Tools) {
   const { Box, Text, Button, Code, Link, Svg } = ui
   const card = (tint: string) => (isDesktop ? { borderStyle: 'round', borderColor: `${tint}80`, backgroundColor: `${tint}10`, paddingX: 1, paddingY: 0.4 } : { borderStyle: 'round', paddingX: 1 })
   const place = (one: Item) =>
-    one.goal.kind === 'project' ? 'New branch in your project'
-    : one.isUpdate ? 'To the pull request that is there'
+    one.goal.kind === 'project' || review.way === 'save' ? 'New branch in your project'
+    : one.isUpdate ? 'Added to what you sent before'
+    : review.way === 'push' ? `New branch on ${one.goal.where.split('/')[0] || 'the server'}`
     : `Pull request to ${one.goal.base}`
 
   if (review.results) {
@@ -48,7 +109,15 @@ export function drawReview(review: Review, { ui, isDesktop, button, keys, change
             <Text wrap="wrap">{one.problem.next}</Text>
           </Box>
         ) : one.kind === 'project' ? (
-          <Text wrap="wrap">{`Saved in your project, as the branch ${one.branch}. To see it there: git switch ${one.branch}`}</Text>
+          <Box flexDirection="column">
+            <Text wrap="wrap">{`Saved in your project, as the branch ${one.branch}. To see it there: git switch ${one.branch}`}</Text>
+            {one.canPush && <Text wrap="wrap">{`To push it later: git push -u origin ${one.branch}`}</Text>}
+          </Box>
+        ) : one.isPushed ? (
+          <Box flexDirection="column">
+            <Text wrap="wrap">{`Pushed, as the branch ${one.branch}.`}</Text>
+            {one.url && <Link href={one.url} label="Make a pull request from it" />}
+          </Box>
         ) : (
           <Box flexDirection="column">
             <Text wrap="wrap">{one.isMade ? (one.isNew ? 'The draft pull request is open.' : 'Your pull request has the new commits.') : one.url ? 'It is on the server. Your browser has the pull request, filled in: press Create there.' : `It is on the server, as the branch ${one.branch}. Open a pull request there.`}</Text>
@@ -70,6 +139,7 @@ export function drawReview(review: Review, { ui, isDesktop, button, keys, change
 
   const items = chosen(review)
   const first = items[0]
+  const hasServer = items.some(one => one.goal.kind === 'server')
   // What Claude wrote about the whole change is said once, at the top. Without that, every project has its own title.
   const isOneText = review.items.every(one => one.title === review.items[0]?.title && one.text === review.items[0]?.text)
   const names = new Set(review.items.map(one => one.project))
@@ -167,9 +237,28 @@ export function drawReview(review: Review, { ui, isDesktop, button, keys, change
         <Text color="warning" wrap="wrap">{`Not committed, so not sent: ${review.left.join(', ')}. If you want it, tell Claude: Commit everything`}</Text>
       )}
       {first && (
-        <Box flexDirection="column" gap={isDesktop ? 'sm' : 0}>
-          <Box>{button('review-send', sendWords(items), `${sendWords(items)}: ${items.map(one => one.project).join(', ')}`, send, 'primary')}</Box>
-          {items.some(one => one.goal.kind === 'server') && <Text dimColor size="footnote" wrap="wrap">Each one gets its own branch, never main. Automatic checks (CI) on the server may start.</Text>}
+        <Box flexDirection="column" gap={isDesktop ? 1 : 0}>
+          {hasServer ? (
+            <Box gap={1} flexWrap="wrap">
+              {WAYS.map(([way, title, about]) => {
+                const isIt = review.way === way
+                const words = `${title}. ${about}${isIt ? '. Chosen' : ''}`
+                if (!isDesktop) return button(`way-${way}`, `${isIt ? '● ' : '○ '}${title}`, words, () => change({ way }))
+                keys.push(`way-${way}`)
+                return (
+                  <Button key={`way-${way}`} plain label={words} onPress={() => change({ way })}>
+                    <Box key={`face-${way}`} alignItems="center" gap="xs" borderStyle="round" paddingX={1} paddingY={0.3} borderColor={isIt ? TINT.open : 'promptBorder'} backgroundColor={isIt ? `${TINT.open}26` : undefined} hover={{ borderColor: TINT.open }}>
+                      <Text weight={isIt ? 'semibold' : undefined}>{title}</Text>
+                    </Box>
+                  </Button>
+                )
+              })}
+            </Box>
+          ) : (
+            <Text dimColor size="footnote" wrap="wrap">{`${names.size > 1 ? 'These projects have' : 'This project has'} no server such as GitHub, so the work is saved as a new branch on this computer. Your files do not change.`}</Text>
+          )}
+          {hasServer && <Text dimColor size="footnote" wrap="wrap">{`${WAYS.find(([way]) => way === review.way)?.[2]}.${review.way === 'save' ? '' : ' Never to main. Automatic checks (CI) there may start.'}`}</Text>}
+          {bigButton({ ui, isDesktop, keys }, 'review-send', items.length > 1 ? `${items.length} projects` : first.project, items.length > 1 ? [...new Set(items.map(one => one.branch))].join(', ') : first.branch, sendWords(items, review.way), send)}
         </Box>
       )}
     </Box>

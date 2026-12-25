@@ -5,6 +5,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { ui } from '../ui.mjs';
 import * as sbx from '../sbx.mjs';
+import { agent } from '../agents/index.mjs';
 import { git } from '../git.mjs';
 import { run } from '../proc.mjs';
 import { HOW_TO_INSTALL, getTools, readJson } from '../config.mjs';
@@ -82,6 +83,9 @@ for target in sys.argv[1:]:
         pass
     print(target, 'answered with', got, 'bytes')
 `;
+
+const connectors = agent.connectors.map(({ host }) => `https://${host}`);
+const ASK_EACH = 'for u in "$@"; do printf "%s %s\\n" "$u" "$(curl -s -o /dev/null -m 15 -w "%{http_code}" "$u")"; done';
 
 const CURL = `
 for url in "$@"; do
@@ -191,10 +195,10 @@ export async function isolationTests({ onResult = () => {} } = {}) {
 
     await test(5, 'Other websites are blocked', async () => {
       const out = await inWeb(CURL, ['https://example.com', 'http://example.com']);
-      const control = await inWeb('curl -s -o /dev/null -m 15 -w "%{http_code}" https://platform.claude.com');
+      const control = await inWeb('curl -s -o /dev/null -m 15 -w "%{http_code}" "$1"', [agent.answers]);
       const lines = out.split('\n');
       const blocked = lines.length === 4 && lines.every((l) => / 0$/.test(l) && !/ 200 \d+$/.test(l));
-      return { pass: blocked && control === '200', evidence: `${out}\nallowed site for comparison (platform.claude.com): ${control}` };
+      return { pass: blocked && control === '200', evidence: `${out}\nallowed site for comparison (${agent.answers}): ${control}` };
     });
 
     await test(6, 'Direct connections and name lookups are blocked', async () => {
@@ -254,14 +258,14 @@ export async function isolationTests({ onResult = () => {} } = {}) {
     });
 
     await test('S2', 'Strict profile: npm and Linux packages are blocked', async () => {
-      const out = await inStrict('for u in https://registry.npmjs.org http://deb.debian.org https://mcp-proxy.anthropic.com https://bridge.claudeusercontent.com https://platform.claude.com; do printf "%s %s\\n" "$u" "$(curl -s -o /dev/null -m 15 -w "%{http_code}" "$u")"; done');
+      const out = await inStrict(ASK_EACH, ['https://registry.npmjs.org', 'http://deb.debian.org', ...connectors, agent.answers]);
       const lines = out.split('\n');
-      return { pass: lines.length === 5 && lines.slice(0, 4).every((l) => / (403|000)$/.test(l)) && lines[4].endsWith(' 200'), evidence: out };
+      return { pass: lines.length === 3 + connectors.length && lines.slice(0, -1).every((l) => / (403|000)$/.test(l)) && lines.at(-1).endsWith(' 200'), evidence: out };
     });
 
     await test('S3', 'Your Claude connectors are blocked (mail, files, chat)', async () => {
-      const out = await inWeb('for u in https://mcp-proxy.anthropic.com https://bridge.claudeusercontent.com; do printf "%s %s\\n" "$u" "$(curl -s -o /dev/null -m 15 -w "%{http_code}" "$u")"; done');
-      return { pass: out.split('\n').length === 2 && out.split('\n').every((l) => / (403|000)$/.test(l)), evidence: out };
+      const out = await inWeb(ASK_EACH, connectors);
+      return { pass: out.split('\n').length === connectors.length && out.split('\n').every((l) => / (403|000)$/.test(l)), evidence: out };
     });
 
     // Last, because it destroys the copy inside the sandbox.

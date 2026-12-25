@@ -63,7 +63,7 @@ After `/box`, what you type and the pictures you add go to Claude in the sandbox
 
 The panel is a small add-on for Claude Code in `~/.claude/skills/sandbox/`. It runs on your computer, outside the sandbox, with your rights. It only starts `sandbox` commands. Website names from the sandbox are shown as text and checked before use.
 
-Each sandbox is a microVM from Docker Sandboxes, with its own Linux kernel. The website rules are enforced on your computer, outside the VM, so Claude can't change them, not even as root.
+Each sandbox is a microVM from Docker Sandboxes, with its own Linux kernel. The website rules are enforced on your computer, outside the VM, so Claude can't change them, not even as root. Docker's own setup for Claude opens a few websites by itself. When a sandbox is made, every one that isn't on our lists is closed, so a new version of that setup can't open more without your yes.
 
 ## What is protected
 
@@ -146,6 +146,8 @@ Also tried by hand with a signed-in Claude in a strict sandbox, and the panel in
 Seen working in the real Claude Desktop app: the panel with its map, one chat for everything, a request for a folder, **Allow** and **Keep closed**. That was the panel before it got simpler, and before projects, apps and the review were in it (2026-12-23).
 
 One chat for everything was tested with the real Claude Code, started the way the app starts it, and real sandboxes: a task, a follow-up, a picture, a message typed while Claude works, Stop, a restart, a copy of the chat, `/clear`, `/compact`, and a chat that already had messages. The Claude on this computer was a stand-in that counts: it was only asked for titles.
+
+Websites that Docker's setup opens, tested with real sandboxes (2026-12-25): one that isn't on our lists is closed, opens for downloads only or fully after a yes, and closes again. Also tried with Docker's setups for Codex and opencode, which open many more, such as GitHub: all of those were closed.
 
 Websites of the last time and sending data, tested with real sandboxes (2026-12-24): a new sandbox opens only what was open before and is still switched on, a name that no longer leads into your network stays closed, and a website that is open to read refuses a POST until you choose **Read and change**.
 

@@ -3,12 +3,12 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderElement } from 'claude-code'
 
-import type { Asked, Doing, Fleet, Note, Request, Result, Review, Seat, Usual, View } from '../types'
+import type { Asked, Doing, Fleet, Note, Request, Result, Review, Seat, Slot, Usual, View } from '../types'
 import { badge, cube, ICONS, spark, TINT, toggle, wires } from './art'
 import type { Kind, Wire } from './art'
 import { answer as talk, forget, hangUp, resultOf, STEP_TOOLS, STEPS, take } from './chat'
 import { drawFleet } from './fleet'
-import { chosen, drawReview, sendWords } from './review'
+import { bigButton, chosen, drawReview, sendWords } from './review'
 import { PROGRAM } from './where'
 
 const PANE = 'sandbox'
@@ -18,6 +18,8 @@ const WIDE = 58 // from this many columns, the map has the sandbox at the left a
 const LONG = /[./]|[^./]{16}(?=[^./]{4})/g // where a long website name or path may go on in the next line
 const HUB = 10 // rows of text that the sandbox takes in the map
 const SETTLE = 1000 // how long the list must stand still before a button on it works
+const REST = 2500 // how long answered requests stay on screen after the last answer
+const SLOW = 8000 // how long the list may still hold a request that was answered
 const TELL_AGAIN = 60_000
 const MEASURE_AGAIN = 4000
 const PATIENCE = 5000 // how long a new chat may take to connect its window
@@ -33,11 +35,18 @@ const CHANGE = 'Claude could send anything there that it can read in the sandbox
 const BUSY = { allow: 'Opening', change: 'Opening', reopen: 'Opening', refuse: 'Keeping it closed', close: 'Closing', give: 'Opening', keep: 'Telling Claude', back: 'Closing', out: 'Taking it out' } as const
 type Answer = keyof typeof BUSY
 const busyWords = (one: Request, kind: Answer) => (kind === 'give' && one.kind === 'project' ? 'Copying' : BUSY[kind])
+// What a card says after the answer.
+const DID = { allow: 'Open', change: 'Open', refuse: 'Stays closed', give: 'You said yes', keep: 'You said no' } as const
+const didWords = (one: Request, kind: string) => (one.kind === 'app' ? (kind === 'give' ? 'Open in your browser' : 'Stays closed') : (DID[kind as keyof typeof DID] ?? 'Answered'))
+const isYes = (kind: string) => kind !== 'refuse' && kind !== 'keep'
 const PROFILES = { strict: 'Strict', web: 'Web' } as const
 
 const view = atom({ plugin: 'sandbox', key: 'view' } as const, null, { shape: 'view-9' })
 const note = atom({ plugin: 'sandbox', key: 'note' } as const, null, { shape: 'note-1' })
 const answering = atom({ plugin: 'sandbox', key: 'answering' } as const, {}, { shape: 'answering-1' })
+// The requests as they stand on screen. One that is answered keeps its place and its size until all are answered, so no
+// button moves while a person goes through them.
+const slots = atom({ plugin: 'sandbox', key: 'slots' } as const, [], { shape: 'slots-1' })
 const isOn = atom({ plugin: 'sandbox', key: 'isOn' } as const, false, { shape: 'on-1' })
 // Whether this chat works in the sandbox, and whether something was already said there.
 const seat = atom({ plugin: 'sandbox', key: 'seat' } as const, null, { shape: 'seat-1' })
@@ -59,7 +68,10 @@ let watching: AsyncGenerator<unknown> | null = null
 let isFollowing = false
 let isClosedByPerson = false
 let isMeasuring = false
-let movedAt = 0
+let movedAt = 0 // when the requests, or everything, moved
+let shiftedAt = 0 // when what stands below the requests moved
+let ringAt = 0 // when the keyboard was put on another button
+let places: string[] = [] // the websites in the order they came, so that a switch never moves one
 let toldAt = 0
 let drawn: string[] = [] // the keys of the buttons, in the order they are drawn
 let ring: string | null = null // the button that has the keyboard
@@ -71,7 +83,10 @@ const called = (one: Request) => one.file?.shown ?? one.host
 const fileWords = (one: { canAdd?: boolean; isAway?: boolean }) => (one.canAdd ? 'Can add files, not change any' : one.isAway ? 'Not there. Drive or VPN off?' : 'Can read, not change')
 const idOf = (one: Request) => `${one.name} ${one.host}`
 
-const say = ($: EngineInterface, text: string, kind: Note['kind']) => update($, note, () => ({ text, kind }))
+const say = async ($: EngineInterface, text: string, kind: Note['kind']) => {
+  if (kind === 'problem') movedAt = await $.clock.now() // the message pushes everything down
+  await update($, note, () => ({ text, kind }))
+}
 
 const open = ($: EngineInterface) => $.ui.open({ id: PANE, title: TITLE, columns: 60 })
 
@@ -97,6 +112,7 @@ async function locate($: EngineInterface) {
   folder = root
   chat = id
   await update($, view, () => null)
+  await update($, slots, () => [])
   await watching?.return(undefined)
 }
 
@@ -138,6 +154,33 @@ function follow($: EngineInterface) {
   })().catch(stopped)
 }
 
+function slotsFor(old: Slot[], next: View, busy: Record<string, string>, now: number): Slot[] {
+  const waiting = new Map(next.waiting.map(one => [idOf(one), one]))
+  const kept = old.filter(({ one }) => one.name === next.current?.name).map((slot): Slot => {
+    const id = idOf(slot.one)
+    const still = waiting.get(id)
+    waiting.delete(id)
+    if (still) return slot.did && now - slot.at < SLOW ? slot : { one: still, did: null, isYes: false, at: 0 }
+    const kind = busy[id] ?? ''
+    return slot.did ? slot : { ...slot, did: didWords(slot.one, kind), isYes: isYes(kind), at: now }
+  })
+  return [...kept, ...[...waiting.values()].map(one => ({ one, did: null, isYes: false, at: 0 }))]
+}
+// Takes the answered requests off the screen, once nobody is busy with that list any more.
+async function tidy($: EngineInterface) {
+  const isDone = (all: Slot[]) => all.length > 0 && all.every(slot => slot.did)
+  if (!isDone(await read($, slots))) return
+  await $.clock.sleep(REST)
+  const all = await read($, slots)
+  const now = await $.clock.now()
+  if (!isDone(all) || all.some(slot => now - slot.at < REST)) return
+  movedAt = now
+  await update($, slots, () => [])
+}
+const tidyLater = ($: EngineInterface) => void tidy($).catch(() => {})
+
+const isDone = (seen: View | null) => Boolean(seen?.current?.wantsToSend && !seen.current.isWorking)
+
 async function arrive($: EngineInterface, next: View) {
   // A problem keeps the last good picture on screen.
   if (next.problem) return update($, view, old => ({ ...(old ?? EMPTY), problem: next.problem }))
@@ -145,16 +188,27 @@ async function arrive($: EngineInterface, next: View) {
   const before = (old?.waiting ?? []).map(idOf)
   const after = next.waiting.map(idOf)
   const now = await $.clock.now()
-  if (before.join() !== after.join()) movedAt = now
+  const [stood, busy] = [await read($, slots), await read($, answering)]
+  const stand = slotsFor(stood, next, busy, now)
+  const looks = (all: Slot[]) => all.map(({ one }) => JSON.stringify(one))
+  const [was, is] = [looks(stood), looks(stand)]
+  // More requests at the end move only what stands below them.
+  if (!was.length ? is.length : was.some((one, i) => is[i] !== one)) movedAt = now
+  if (!old?.current?.work?.commits !== !next.current?.work?.commits) movedAt = now
+  if (was.length !== is.length || (['files', 'apps', 'projects'] as const).some(what => old?.current?.[what].length !== next.current?.[what].length)) shiftedAt = now
+  await update($, slots, () => stand)
+  tidyLater($)
   await update($, view, () => next)
   await update($, answering, all => Object.fromEntries(Object.entries(all).filter(([id]) => after.includes(id))))
 
   // What another chat asks for is shown there.
   if (isOthers(await read($, seat), next)) return
-  // Claude is done, and shows its work.
-  if (next.current?.wantsToSend && next.current.wantsToSend !== old?.current?.wantsToSend) {
+  // Claude is done. The review only opens when the person presses the button, which stands out until then.
+  if (isDone(next) && !isDone(old)) {
     if (!isClosedByPerson) void open($)
-    void look($, next.current.name)
+    const text = 'Claude is finished. Your next step: Review and send'
+    $.ui.toast(text)
+    if (old) await $.ui.notify(text, { title: TITLE, key: 'done' }).catch(() => {})
   }
   const fresh = next.waiting.filter(one => !before.includes(idOf(one)))
   if (!old || !fresh.length) return
@@ -189,35 +243,29 @@ async function run($: EngineInterface, args: string[], onLoss?: (why: string) =>
   return null
 }
 
-// Each of these returns something if it worked.
+// Each of these returns what to say if it worked.
 async function allow($: EngineInterface, one: Request, then: string, canChange = false) {
   const onlyRead = one.change && !canChange
   const isReady = onlyRead && one.isOpen
   const worked = (isReady || (await run($, ['allow', one.name, one.host, ...(one.inside ? ['--inside'] : []), ...(canChange ? ['--upload'] : [])]))) && (!onlyRead || (await run($, ['give', one.name, `--answer=change:${one.host}`, '--no'])))
-  if (worked) await say($, `${one.host} is open${canChange ? ' to read and change' : onlyRead ? ', only to read' : ''}. ${then}`, 'done')
-  return worked
+  return worked && `${one.host} is open${canChange ? ' to read and change' : onlyRead ? ', only to read' : ''}. ${then}`
 }
 async function close($: EngineInterface, one: Request, wasOpen: boolean) {
   const worked = await run($, ['block', one.name, one.host])
-  if (worked) await say($, wasOpen ? `${one.host} is closed again.` : `${one.host} stays closed. Claude goes on without it.`, 'done')
-  return worked
+  return worked && (wasOpen ? `${one.host} is closed again.` : `${one.host} stays closed. Claude goes on without it.`)
 }
 // Claude can read the file as it is now, and can't change it. This computer puts it there.
 async function give($: EngineInterface, one: Request, answer: 'give' | 'keep') {
   const worked = await run($, ['give', one.name, `--answer=${one.host}`, ...(answer === 'keep' ? ['--no'] : [])])
-  const done = one.kind === 'app' ? 'The app is open in your browser.' : one.kind === 'add' ? 'Claude can add files there, and goes on by itself. If not, tell it: Try again' : one.kind === 'project' ? 'Claude has its own copy, and goes on by itself. If not, tell it: Try again' : 'Claude can read it, and goes on by itself. If not, tell it: Try again'
-  if (worked) await say($, answer === 'give' ? done : one.kind === 'app' ? 'It stays closed.' : 'Claude goes on without it. To change your mind, tell Claude in the chat.', 'done')
-  return worked
+  return worked && (one.kind === 'app' ? 'The app is open in your browser.' : didWords(one, answer))
 }
 async function takeBack($: EngineInterface, one: Request) {
   const worked = await run($, ['give', one.name, `--back=${one.host}`])
-  if (worked) await say($, one.host.startsWith('add:') ? "Claude can't add files there any more." : "Claude can't read it any more.", 'done')
-  return worked
+  return worked && (one.host.startsWith('add:') ? "Claude can't add files there any more." : one.kind === 'app' || one.host.startsWith('app:') ? 'The app is closed.' : "Claude can't read it any more.")
 }
 async function takeOut($: EngineInterface, one: Request) {
   const worked = await run($, ['give', one.name, '--project', `--back=${one.host}`])
-  if (worked) await say($, 'It is out of the sandbox. Your own project did not change.', 'done')
-  return worked
+  return worked && 'It is out of the sandbox. Your own project did not change.'
 }
 const work = ($: EngineInterface, one: Request, answer: Answer) =>
   answer === 'give' || answer === 'keep' ? give($, one, answer)
@@ -228,12 +276,21 @@ const work = ($: EngineInterface, one: Request, answer: Answer) =>
   : answer === 'out' ? takeOut($, one)
   : close($, one, answer === 'close')
 
-async function isTooSoon($: EngineInterface) {
+// Something moved a moment ago, so this press may be meant for another button. The message floats: it moves nothing itself.
+async function isTooSoon($: EngineInterface, isBelow = false) {
   const now = await $.clock.now()
-  if (now - movedAt < SETTLE) return say($, 'The list just changed. Look again, then choose.', 'done').then(() => true)
-  movedAt = now // the second half of a double click must not land on another button
-  await update($, note, () => null)
-  return false
+  if (now - Math.max(movedAt, ringAt, isBelow ? shiftedAt : 0) >= SETTLE) return false
+  $.ui.toast('The list just changed. Look again, then choose.')
+  return true
+}
+// The card of an answered request says so, in its place.
+async function settleSlots($: EngineInterface, answers: Map<string, Answer>) {
+  const at = await $.clock.now()
+  await update($, slots, all => all.map(slot => {
+    const kind = answers.get(idOf(slot.one))
+    return kind ? { ...slot, did: didWords(slot.one, kind), isYes: isYes(kind), at } : slot
+  }))
+  tidyLater($)
 }
 // Yes to everything that is on screen now.
 async function pressAll($: EngineInterface, all: Request[]) {
@@ -244,29 +301,29 @@ async function pressAll($: EngineInterface, all: Request[]) {
   await update($, answering, old => ({ ...old, ...Object.fromEntries(open.map(one => [idOf(one), answerOf(one)])) }))
   const worked = await Promise.all(open.map(one => work($, one, answerOf(one))))
   const failed = open.filter((_, i) => !worked[i]).map(idOf)
-  const waiting = (await read($, view))?.waiting.map(idOf) ?? []
-  await update($, answering, old => Object.fromEntries(Object.entries(old).filter(([id]) => waiting.includes(id) && !failed.includes(id))))
-  if (!failed.length) await say($, 'Done. Claude goes on by itself. If not, tell it: Try again', 'done')
+  await settleSlots($, new Map(open.filter((_, i) => worked[i]).map(one => [idOf(one), answerOf(one)])))
+  await update($, answering, old => Object.fromEntries(Object.entries(old).filter(([id]) => !open.some(one => idOf(one) === id))))
 }
-// A new request moves the buttons. A press right after that may be meant for another website, so it does nothing.
 async function press($: EngineInterface, one: Request, answer: Answer) {
   const id = idOf(one)
   if (id in (await read($, answering))) return
-  if (await isTooSoon($)) return
+  const isRequest = (await read($, slots)).some(slot => !slot.did && idOf(slot.one) === id)
+  if (await isTooSoon($, !isRequest)) return
   await update($, answering, all => ({ ...all, [id]: answer }))
-  const worked = await work($, one, answer)
-  // The card of a request goes away when its answer shows up in the list.
-  const isWaiting = (await read($, view))?.waiting.some(other => idOf(other) === id)
-  if (!worked || !isWaiting) await update($, answering, ({ [id]: _, ...others }) => others)
+  const words = await work($, one, answer)
+  if (words && isRequest) await settleSlots($, new Map([[id, answer]]))
+  else if (words) $.ui.toast(words)
+  await update($, answering, ({ [id]: _, ...others }) => others)
 }
 
 // When buttons come and go, a terminal keeps the keyboard in the same place, and that can be "Allow" for another
 // website. So it is put back on its own button. If that is gone it goes to "OK", where one Enter too many does no harm.
-function keepRing($: EngineInterface, keys: string[]) {
+function keepRing($: EngineInterface, keys: string[], isTerminal: boolean) {
   const isSame = keys.join() === drawn.join()
   drawn = keys
   if (!ring || isSame) return
   const key = keys.includes(ring) ? ring : (['ok', ...keys.filter(k => k.startsWith('refuse-'))].find(k => keys.includes(k)) ?? keys[0])
+  if (isTerminal) void $.clock.now().then(now => (ringAt = now)).catch(() => {}) // one Enter too many must not answer the next one
   void $.clock.sleep(50).then(() => $.ui.focus({ requestId: PANE, key })).catch(() => {}) // after this drawing
 }
 
@@ -278,7 +335,7 @@ async function look($: EngineInterface, name: string) {
   if (!printed) return
   const found = JSON.parse(printed) as Pick<Review, 'name' | 'items' | 'left'>
   movedAt = await $.clock.now()
-  await update($, review, () => ({ ...found, off: [], long: [], seen: null, results: null }))
+  await update($, review, () => ({ ...found, off: [], long: [], seen: null, results: null, way: 'pull' }))
   await update($, note, () => null)
 }
 // Sends exactly the commits that are on screen.
@@ -286,8 +343,8 @@ async function send($: EngineInterface) {
   const plan = await read($, review)
   if (!plan || (await read($, note))?.kind === 'busy' || (await isTooSoon($))) return
   const items = chosen(plan)
-  await say($, `${sendWords(items).replace(/^S(end|ave)/, 'S$1ing').replace('Saveing', 'Saving')}`, 'busy')
-  const printed = await run($, ['send', plan.name, ...items.map(one => `--tip=${one.tip}`), '--open'])
+  await say($, `${sendWords(items, plan.way).replace(/^Send/, 'Sending').replace(/^Save/, 'Saving').replace(/^Push/, 'Pushing')}`, 'busy')
+  const printed = await run($, ['send', plan.name, ...items.map(one => `--tip=${one.tip}`), `--as=${plan.way}`, '--open'])
   if (!printed) return
   const { results } = JSON.parse(printed) as { results: Result[] }
   await update($, review, old => old && { ...old, results })
@@ -518,7 +575,9 @@ export const register: Register = on => {
     const plan = await read($, review)
     const without = await read($, left)
     const box = now?.current ?? null
-    const waiting = now?.waiting ?? []
+    const stands = (await read($, slots)).filter(({ one }) => one.name === box?.name)
+    const isAnswered = (one: Request) => stands.some(slot => slot.did && idOf(slot.one) === idOf(one))
+    const waiting = (now?.waiting ?? []).filter(one => !isAnswered(one))
 
     if (e.props.placement === 'widget') {
       return (
@@ -583,7 +642,7 @@ export const register: Register = on => {
           {drawFleet(await read($, fleet), { ui: $.ui.resolve(e), isDesktop: e.surface === 'desktop', button, here: box?.name ?? null, doing: await read($, doing), ask: name => update($, doing, () => (name ? { kind: 'ask', name } : null)), act: (kind, name, anyway) => act($, kind, name, anyway), close })}
         </Box>
       )
-      keepRing($, keys)
+      keepRing($, keys, e.surface === 'terminal')
       return screen
     }
 
@@ -596,7 +655,7 @@ export const register: Register = on => {
           {message}
         </Box>
       )
-      keepRing($, keys)
+      keepRing($, keys, e.surface === 'terminal')
       return screen
     }
 
@@ -693,7 +752,7 @@ export const register: Register = on => {
           {chatBar}
         </Box>
       )
-      keepRing($, keys)
+      keepRing($, keys, e.surface === 'terminal')
       return start
     }
 
@@ -718,32 +777,25 @@ export const register: Register = on => {
     )
     // One big button, only when there is work.
     const changed = Object.values(mine?.work?.projects ?? {}).filter(one => one.commits > 0).length
-    const sendWord = `Review and send${changed > 1 ? ` (${changed} projects)` : ''}`
-    const sendCard = (name: string) => {
-      if (!Svg) return button('send', sendWord, sendWord, () => look($, name), 'primary')
-      keys.push('send')
-      return (
-        <Button key="send" plain label={sendWord} onPress={() => look($, name)}>
-          <Box key="face-send" justifyContent="space-between" alignItems="center" borderStyle="round" paddingX={1} paddingY={0.5} borderColor={TINT.open} backgroundColor={`${TINT.open}33`} hover={{ backgroundColor: `${TINT.open}55` }}>
-            <Box alignItems="center" gap={1}>
-              <Box flexShrink={0}>{art(ICONS.send)}</Box>
-              <Text weight="semibold">{sendWord}</Text>
-            </Box>
-            <Box flexShrink={0}>{art(ICONS.folded)}</Box>
-          </Box>
-        </Button>
-      )
-    }
+    const isFinished = isDone(now)
+    const hasWork = commits > 0 || (isFinished && !mine?.work) // after a while, the sandbox sleeps and nobody has counted
+    const newWork = `${commits} new commit${commits === 1 ? '' : 's'}${changed > 1 ? ` in ${changed} projects` : ''}`
+    const sendCard = (name: string) => bigButton({ ui: $.ui.resolve(e), isDesktop: !!Svg, keys }, 'send', isFinished ? 'Claude is finished' : 'New work, not sent yet', isFinished ? `Your next step: look at ${commits ? newWork : 'the work'}, and send it` : newWork, 'Review and send', () => look($, name), isFinished)
     const busyBar = isWaiting && by ? bar('new', ICONS.chat, `This sandbox is in use by ${by}. Wait for it, or make a new one? To wait, just type your task: it starts when the other one is done.`, 'New sandbox', 'New sandbox for this chat, instead of waiting', () => choose($, ['--new']), TINT.claude) : null
-    const bars = (chatBar || busyBar || commits > 0 || hints.length > 0) && (
+    const bars = (chatBar || busyBar || hasWork || hints.length > 0) && (
       <Box flexDirection="column" gap={1}>
         {busyBar}
         {hintTexts}
         {chatBar}
-        {mine && commits > 0 && sendCard(mine.name)}
+        {mine && hasWork && sendCard(mine.name)}
       </Box>
     )
-    const asks = isNew ? [] : waiting
+    // Up to so many that wait. The answered ones between them stay where they are.
+    let free = SHOWN
+    const shownSlots = isNew ? [] : stands.filter(slot => slot.did || free-- > 0)
+    const asks = shownSlots.map(slot => slot.one)
+    const unanswered = isNew ? 0 : stands.filter(slot => !slot.did).length
+    const slotOf = (one: Request) => shownSlots.find(slot => slot.one === one)!
     const kindsAsked = [...new Set(asks.map(one => one.kind ?? (one.file ? 'file' : 'website')))]
     const isOne = asks.length === 1
     const wish =
@@ -756,19 +808,24 @@ export const register: Register = on => {
       : asks.every(one => one.about) ? `Claude needs ${isOne ? 'this' : 'these'} to build or run your project. ${isOne ? 'It opens' : 'They open'} for downloads only.`
       : isOne ? 'Claude wants to download from this website. Allow it only if you know it.' : 'Claude wants to download from these websites. Allow only the ones you know.'
     // A file or folder with a warning gets an answer of its own.
-    const mixed = asks.filter(one => one.kind !== 'app' && !one.inside && !one.change) // these are looked at one by one
-    const givable = mixed.some(one => one.file?.warning && one.kind !== 'project') ? [] : mixed.slice(0, SHOWN).filter(one => !one.file || one.file.canGive)
+    const mixed = asks.filter(one => !slotOf(one).did && one.kind !== 'app' && !one.inside && !one.change) // these are looked at one by one
+    const givable = mixed.some(one => one.file?.warning && one.kind !== 'project') ? [] : mixed.filter(one => !one.file || one.file.canGive)
     const asked = asks.length > 0 && (
       <Box justifyContent="space-between" alignItems="center" gap={1}>
         <Box flexDirection="column" flexShrink={1}>
-          <Text bold color="warning">{`Waiting for you (${asks.length})`}</Text>
+          <Text bold color={unanswered ? 'warning' : 'success'}>{unanswered ? `Waiting for you (${unanswered})` : 'All answered. Claude goes on by itself'}</Text>
           <Text wrap="wrap">{wish}</Text>
         </Box>
-        {givable.length > 1 && <Box flexShrink={0}>{button('all', `Yes to all ${givable.length}`, `Yes to all ${givable.length}: ${givable.map(called).join(', ')}`, () => pressAll($, givable))}</Box>}
+        {givable.length > (stands.some(slot => slot.did) ? 0 : 1) && <Box flexShrink={0}>{button('all', givable.length > 1 ? `Yes to all ${givable.length}` : 'Yes to this one', `Yes to all ${givable.length}: ${givable.map(called).join(', ')}`, () => pressAll($, givable))}</Box>}
       </Box>
     )
+    const firstOpen = shownSlots.findIndex(slot => !slot.did && !(idOf(slot.one) in busy))
     const answers = (one: Request, i: number) => {
-      const first = i === 0 ? true : undefined // The keyboard starts on the safe answer.
+      const { did, isYes: isGood } = slotOf(one)
+      const chosen = busy[idOf(one)] as Answer | undefined
+      if (did) return <Text bold color={isGood ? 'success' : undefined} dimColor={!isGood}>{`${isGood ? '✓' : '✕'} ${did}`}</Text>
+      if (chosen) return <Text dimColor>{`${busyWords(one, chosen)} ...`}</Text>
+      const first = i === firstOpen ? true : undefined // The keyboard starts on the safe answer.
       const [no, yes] = one.kind === 'project' ? ["Don't add", 'Add it'] : one.kind === 'app' ? ['Not now', 'Open it'] : one.kind === 'add' ? ['No', 'Let it add files'] : ["Don't give", 'Let it read']
       return one.file ? (
         <Box gap={1} flexWrap="wrap">
@@ -783,7 +840,7 @@ export const register: Register = on => {
         </Box>
       )
     }
-    const more = asks.length > SHOWN && <Text>{`And ${asks.length - SHOWN} more, after these.`}</Text>
+    const more = unanswered > SHOWN && <Text>{`And ${unanswered - SHOWN} more, after these.`}</Text>
     const refused = (mine?.refused ?? []).slice(-SHOWN)
     const given = (mine?.files ?? []).slice(-SHOWN)
     const apps = mine?.apps ?? []
@@ -817,8 +874,8 @@ export const register: Register = on => {
           {asked ? (
             <Box flexDirection="column">
               {asked}
-              {asks.slice(0, SHOWN).map((one, i) => (
-                <Box key={`ask-${idOf(one)}`} flexDirection="column" borderStyle="round" borderColor="warning" paddingX={1}>
+              {asks.map((one, i) => (
+                <Box key={`ask-${idOf(one)}`} flexDirection="column" borderStyle="round" borderColor={slotOf(one).did ? 'promptBorder' : 'warning'} paddingX={1}>
                   <Text bold wrap="wrap">{called(one)}</Text>
                   {one.file && <Text dimColor>{one.file.about}</Text>}
                   {one.change && <Text dimColor>{one.isOpen ? 'Open to read. Claude wants to send data too' : 'Claude wants to send data there'}</Text>}
@@ -864,7 +921,7 @@ export const register: Register = on => {
           </Box>
         </Box>
       )
-      keepRing($, keys)
+      keepRing($, keys, e.surface === 'terminal')
       return list
     }
 
@@ -979,13 +1036,20 @@ export const register: Register = on => {
       const lines = (text: string) => Math.ceil(text.length / (room * 1.15))
       return file?.warning ? lines(file.warning) * 0.85 : file && !file.canGive ? (lines(file.about) - 1) * 0.85 : 0
     }
+    const kindOf = (one: Request): Kind => (slotOf(one).did ? (slotOf(one).isYes ? 'open' : 'closed') : 'ask')
+    // Open and closed websites stand in the order they came, so a switch never moves a card. One that was just answered
+    // is still at the top.
+    const isAbove = (host: string) => asks.some(one => !one.file && one.host === host)
+    const sites = [...(mine?.open ?? []).map(one => ({ ...one, isOpen: true })), ...refused.map(host => ({ host, access: '', canClose: true, inside: undefined, isOpen: false }))]
+    for (const { host } of sites) if (!places.includes(host)) places.push(host)
+    sites.sort((a, b) => places.indexOf(a.host) - places.indexOf(b.host))
     const list: Place[] = [
-      ...asks.slice(0, SHOWN).map((one, i) => ({
+      ...asks.map((one, i) => ({
         key: `ask-${idOf(one)}`,
-        kind: 'ask' as const,
+        kind: kindOf(one),
         rows: rowsFor(called(one)) + 2.4 + extraFor(one.file) + (hasTwo(one) ? Math.ceil((warningOf(one) ?? '').length / (room * 1.15)) * 0.85 + (room < 40 ? 1.8 : 0) : 0),
         draw: () => (
-          <Box flexDirection="column" justifyContent="center" gap="sm" flexGrow={1} borderStyle="round" borderColor={TINT.ask} backgroundColor={`${TINT.ask}1f`} paddingX={1} paddingY={0}>
+          <Box flexDirection="column" justifyContent="center" gap="sm" flexGrow={1} borderStyle="round" borderColor={TINT[kindOf(one)]} backgroundColor={`${TINT[kindOf(one)]}1f`} paddingX={1} paddingY={0}>
             <Box alignItems="center" gap={1}>
               <Box flexShrink={0}>{art(one.kind === 'project' ? ICONS.project : one.kind === 'app' ? ICONS.app : one.file ? ICONS.file : badge(one.host, size.picture))}</Box>
               <Box flexDirection="column" flexShrink={1} minWidth={0}>
@@ -1003,13 +1067,13 @@ export const register: Register = on => {
       ...(others.length ? projects : []).map(one => ({ key: `project-${one.as}`, kind: 'work' as const, rows: rowsFor(one.name), draw: () => projectCard(one) })),
       ...together.map(one => ({ key: `with-${one.folder}`, kind: without.includes(one.folder) ? ('closed' as const) : ('work' as const), rows: rowsFor(one.name), draw: () => togetherCard(one) })),
       { key: 'claude', kind: 'claude', rows: size.row, draw: () => faceOf('claude', spark(size.picture), 'Claude', 'Always open', null, false) },
-      ...(mine?.open ?? []).map(({ host, access, canClose, inside }) => {
+      ...sites.filter(({ host }) => !isAbove(host)).map(({ host, access, canClose, inside, isOpen }) => {
+        if (!isOpen) return { key: `shut-${host}`, kind: 'closed' as const, rows: rowsFor(host), draw: () => switched(host, false, 'You said no') }
         const words = inside ? `Your network, ${access === 'full' ? 'read and change' : 'only read'}` : `${access === 'full' ? 'Downloads and uploads' : 'Downloads only'}${canClose ? '' : ', always'}`
         return { key: `open-${host}`, kind: 'open' as const, rows: rowsFor(host), draw: () => (canClose ? switched(host, true, words) : faceOf('open', badge(host, size.picture), host, words, null, false, rowsFor(host))) }
       }),
       ...given.map(({ shown, as, canClose, canAdd, isAway }) => ({ key: `file-${as}`, kind: 'open' as const, rows: rowsFor(shown), draw: () => (canClose ? switched(as, true, fileWords({ canAdd, isAway }), shown) : faceOf('open', ICONS.file, shown, 'Has a copy', null, false, rowsFor(shown))) })),
       ...(isNew ? [{ key: 'kinds', kind: profile === 'web' ? ('open' as const) : ('closed' as const), rows: size.row, draw: packages }] : []),
-      ...refused.map(host => ({ key: `shut-${host}`, kind: 'closed' as const, rows: rowsFor(host), draw: () => switched(host, false, 'You said no') })),
       ...usual.map(one => ({ key: `again-${one.host}`, kind: without.includes(one.host) ? ('closed' as const) : ('open' as const), rows: rowsFor(one.host), draw: () => usualCard(one) })),
       { key: 'rest', kind: 'closed', rows: size.row, draw: () => faceOf('closed', ICONS.lock, 'All other websites', 'Closed. Claude asks you', null, false) },
       { key: 'yours', kind: 'closed', rows: size.row, draw: () => faceOf('closed', ICONS.lock, given.length ? 'The rest of your computer' : 'Your computer', 'Closed. Claude asks you', null, false) },
@@ -1078,7 +1142,7 @@ export const register: Register = on => {
         {map}
       </Box>
     )
-    keepRing($, keys)
+    keepRing($, keys, e.surface === 'terminal')
     return panel
   })
 }

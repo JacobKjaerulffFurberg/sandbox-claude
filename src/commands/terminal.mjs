@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ui } from '../ui.mjs';
 import * as sbx from '../sbx.mjs';
+import { agent } from '../agents/index.mjs';
 import { atWork, boxToOpen, busyWith, endTurn, projectRoots, rank, runningNames, takeTurn, usedFor } from '../pick.mjs';
 import { findSandbox, loadState, saveSandbox } from '../state.mjs';
 import { unsentWork } from '../work.mjs';
@@ -10,7 +11,7 @@ import { clean, plural } from '../text.mjs';
 import { UserError, notGit } from '../errors.mjs';
 import { getTools } from '../config.mjs';
 import { platform } from '../../platform/index.mjs';
-import { createSandbox, teachClaude } from './create.mjs';
+import { createSandbox, teach } from './create.mjs';
 import { describeWork } from './list.mjs';
 import { changePermissions, giveProject, openAgain, reach, refreshFiles, refreshInside, usualSites } from './permissions.mjs';
 import { keepLater } from '../images.mjs';
@@ -44,7 +45,7 @@ export async function pickSandbox(target, options, command) {
 export async function refresh(name, box) {
   await sbx.requireSafeSetup();
   await refreshFiles(name).catch(() => {});
-  await teachClaude(name, box, getProfile(box.profile));
+  await teach(name, box, getProfile(box.profile));
   await refreshInside(name).catch(() => {}); // it stays as it was
 }
 
@@ -137,7 +138,7 @@ async function open(name, isNew, box) {
     ], { fallback: 0 });
     if (chosen) {
       for (const folder of together) await giveProject(name, folder).catch((error) => ui.warn(`${clean(path.basename(folder))} could not be added: ${clean(error.message)}`));
-      if (together.length) await teachClaude(name, loadState().sandboxes[name], getProfile(box.profile)); // so it knows all of them
+      if (together.length) await teach(name, loadState().sandboxes[name], getProfile(box.profile)); // so it knows all of them
       for (const { host, why } of await openAgain(name, usual.map((s) => s.host))) ui.warn(`${host} is not open: ${why}`);
     } else rememberTogether(box.repoPath, []);
   }
@@ -148,11 +149,11 @@ async function open(name, isNew, box) {
     ui.heading(more ? `Back to your chat in ${name} (${box.profile})` : `Opening Claude in ${name} (${box.profile})`);
     ui.para('Claude works without asking, because it can only touch the copy.');
     ui.fields([
-      more ? ['/clear', 'Start a new chat in this sandbox'] : ['/login', 'Sign in to Claude, if it says you are not logged in'],
-      ['/exit', 'Leave. Your work stays in the sandbox'],
+      more ? agent.tips.again : agent.tips.first,
+      agent.tips.leave,
     ]);
     ui.line();
-    const { code } = await sbx.attach(name, more ? ['--', '--continue'] : []);
+    const { code } = await sbx.attach(name, more ? agent.goOn : []);
     keepLater(name);
     if (code !== 0) ui.note(`The session ended with code ${code}.`);
     if (!(await afterSession(name))) return;
