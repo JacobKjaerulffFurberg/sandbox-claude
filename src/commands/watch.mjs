@@ -3,13 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ui } from '../ui.mjs';
 import { paths } from '../paths.mjs';
-import { projectRoots, rank, readyBox } from '../pick.mjs';
+import { projectRoots, readyBox, sandboxFor, usedFor } from '../pick.mjs';
 import { getProfile } from '../profiles.mjs';
 import * as sbx from '../sbx.mjs';
 import { loadState } from '../state.mjs';
 import { clean } from '../text.mjs';
 import { tilde } from '../self.mjs';
-import { usedTogether } from '../projects.mjs';
+import { newerCommits, projectsOf, usedTogether } from '../projects.mjs';
 import { keeper, portsIn } from '../apps.mjs';
 import { UserError } from '../errors.mjs';
 import { unsentWork } from '../work.mjs';
@@ -29,20 +29,19 @@ const WORK_AGAIN = 45000;
 // what Docker Sandboxes says exists. "work" is what we know of the work in each sandbox that has not been sent.
 export async function snapshot(roots, list, work = {}, chat = null, up = null) {
   if (!roots.length) return { project: null, making: false, current: null, waiting: [] };
-  const { sandboxes, chats = {} } = loadState();
-  const exists = new Set(list.map((s) => s.name));
-  const awake = new Set(list.filter((s) => s.status === 'running').map((s) => s.name));
-  // A chat that works in a sandbox shows that one, whatever else there is.
-  const mine = rank(sandboxes, awake, roots).filter((s) => exists.has(s.name)).sort((a, b) => (b.name === chats[chat]) - (a.name === chats[chat]));
+  const { sandboxes } = loadState();
+  const mine = sandboxFor(chat, roots, list);
   const making = Object.values(sandboxes).some((b) => b.status === 'creating' && roots.includes(b.repoPath) && Date.now() - Date.parse(b.createdAt) < 10 * 60000);
   // The other projects that were in the last sandbox of this one. A new sandbox gets them again.
   const together = usedTogether(roots.at(-1)).map((folder) => ({ name: clean(path.basename(folder)), from: clean(tilde(folder)), folder }));
   // The same for the websites and servers that were open.
   const usual = usualSites(roots.at(-1)).map((s) => ({ host: s.host, about: whatIs(s.host), access: s.access, ...(s.inside ? { inside: true } : {}) }));
   const project = { name: clean(path.basename(roots.at(-1))), folder: roots.at(-1), together, usual };
-  if (!mine.length) return { project, making, current: null, waiting: [] };
-  const [{ name, running }] = mine;
+  if (!mine) return { project, making, current: null, waiting: [] };
+  const { name, running, box, isMine, busy } = mine;
   const seen = await reach(name);
+  // What the person did in their own projects since then is not in the sandbox.
+  const newer = (await Promise.all(projectsOf(sandboxes[name]).map(async (p) => ({ name: clean(p.repoName), commits: await newerCommits(p) })))).filter((p) => p.commits);
   const waiting = !running ? [] : [
     ...seen.blocked.map((b) => ({ name, host: b.host, about: b.about, ...(b.inside ? { inside: true } : {}), ...(b.change ? { change: true, isOpen: b.isOpen } : {}), first: Date.parse(b.first) })),
     ...seen.askedFiles.map(({ asked, at, kind, ...file }) => ({ name, host: asked, kind, first: Date.parse(at), file })),
@@ -50,7 +49,7 @@ export async function snapshot(roots, list, work = {}, chat = null, up = null) {
   return {
     project,
     making,
-    current: { name, title: getProfile(seen.profile).title, running, open: seen.open, refused: seen.refused, files: seen.files.map(({ shown, as, canClose, canAdd, isAway }) => ({ shown, as, canClose, ...(canAdd ? { canAdd } : {}), ...(isAway ? { isAway } : {}) })), work: work[name] ?? null,
+    current: { name, isMine, newer, used: usedFor(box), busy: busy && { about: busy.about, isTerminal: !busy.chat }, title: getProfile(seen.profile).title, running, open: seen.open, refused: seen.refused, files: seen.files.map(({ shown, as, canClose, canAdd, isAway }) => ({ shown, as, canClose, ...(canAdd ? { canAdd } : {}), ...(isAway ? { isAway } : {}) })), work: work[name] ?? null,
       projects: seen.projects, wantsToSend: running ? seen.wantsToSend : null, apps: seen.apps.map(({ asked, since, ports }) => ({ asked, since, port: ports[0], isUp: running && (up?.includes(ports[0]) ?? false) })) },
     waiting: waiting.sort((a, b) => a.first - b.first).map(({ first, ...one }) => one),
   };

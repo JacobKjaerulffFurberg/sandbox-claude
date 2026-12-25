@@ -5,7 +5,6 @@ import type { Doing, Fleet, FleetBox } from '../types'
 import { cube, dial, ICONS, TINT } from './art'
 
 const SHOWN = 30
-const WORTH_IT = 1000 ** 3 // less than this is not worth a line about cleaning up
 
 // Computers count memory in steps of 1024, and disks in steps of 1000.
 export function sizeWords(bytes: number, step = 1000) {
@@ -24,7 +23,7 @@ type Tools = {
   here: string | null // the sandbox that this panel shows
   doing: Doing | null
   ask: (name: string | null) => Promise<unknown>
-  act: (kind: 'stop' | 'remove' | 'clean', name: string) => Promise<unknown>
+  act: (kind: 'stop' | 'remove', name: string, anyway?: boolean) => Promise<unknown>
   close: () => Promise<unknown>
 }
 
@@ -41,7 +40,7 @@ export function drawFleet(fleet: Fleet | null, { ui, isDesktop, button, here, do
   )
   if (!fleet) return <Box flexDirection="column" gap={1}>{top('On this computer')}<Progress label="Measuring memory and disk" /></Box>
 
-  const { memory, disk, old, shared } = fleet
+  const { memory, disk, shared } = fleet
   // This one first, then the ones that are on, then the biggest.
   const boxes = [...fleet.boxes].sort((a, b) => Number(b.name === here) - Number(a.name === here) || Number(b.isOn) - Number(a.isOn) || b.disk - a.disk)
   const on = boxes.filter(one => one.isOn).length
@@ -72,9 +71,15 @@ export function drawFleet(fleet: Fleet | null, { ui, isDesktop, button, here, do
     </Box>
   )
   const most = Math.max(1, ...boxes.map(one => one.disk))
+  // Nobody can look into a sandbox that something else made. So there the first question says so, and is the only one.
+  const isLast = (one: FleetBox) => !!doing?.why || !one.title
+  const question = (one: FleetBox) =>
+    doing?.why ? `${doing.why} Delete it anyway? This can't be undone.`
+    : !one.title ? "Delete it, with everything in it? It was not made with /box, so nobody can tell if it has work that you still need. This can't be undone."
+    : `Delete it, with ${one.name === here ? 'this chat' : 'its chat'}? Your own projects do not change. If it has work that you did not send, you are asked again.`
   const draw = (one: FleetBox) => {
     const mine = doing?.name === one.name ? doing.kind : null
-    const about = [one.title ? `${one.title} sandbox ${one.name.slice(-4)}` : 'Not made with /sandbox', one.name === here ? 'open here' : one.made ? `made ${one.made}` : ''].filter(Boolean).join(', ')
+    const about = [one.title ? `${one.title} sandbox ${one.name.slice(-4)}` : 'Not made with /box', one.name === here ? 'open here' : one.made ? `made ${one.made}` : ''].filter(Boolean).join(', ')
     return (
       <Box key={`box-${one.name}`} flexDirection="column" gap={isDesktop ? 'sm' : 0} {...card(TINT.claude, one.isOn)}>
         <Box justifyContent="space-between" alignItems="center" gap={1}>
@@ -93,18 +98,18 @@ export function drawFleet(fleet: Fleet | null, { ui, isDesktop, button, here, do
         </Box>
         {mine === 'ask' ? (
           <Box flexDirection="column" gap={isDesktop ? 'sm' : 0}>
-            <Text wrap="wrap">Delete it, with its chat? Your own projects do not change. If it has work that you did not send, it stays.</Text>
+            <Text wrap="wrap" color={doing?.why ? 'warning' : undefined}>{question(one)}</Text>
             <Box gap={1} justifyContent="flex-end">
               {button(`keep-${one.name}`, 'Keep it', `Keep it: ${nameOf(one)}`, () => ask(null), undefined, true)}
-              {button(`sure-${one.name}`, 'Delete', `Delete ${nameOf(one)}, ${one.name}`, () => act('remove', one.name), 'primary')}
+              {button(`sure-${one.name}`, isLast(one) ? 'Delete anyway' : 'Delete', `${isLast(one) ? 'Delete anyway:' : 'Delete'} ${nameOf(one)}, ${one.name}`, () => act('remove', one.name, isLast(one)), 'primary')}
             </Box>
           </Box>
         ) : mine ? (
           <Progress label={mine === 'stop' ? 'Turning it off' : 'Deleting it'} />
-        ) : one.title && !one.isMaking && !doing && (one.isOn || one.name !== here) ? (
+        ) : !one.isMaking && !doing ? (
           <Box gap={1} justifyContent="flex-end">
-            {one.isOn && button(`stop-${one.name}`, 'Turn off', `Turn off ${nameOf(one)}, ${one.name}`, () => act('stop', one.name))}
-            {one.name !== here && button(`remove-${one.name}`, 'Delete', `Delete ${nameOf(one)}, ${one.name}`, () => ask(one.name))}
+            {one.isOn && one.title && button(`stop-${one.name}`, 'Turn off', `Turn off ${nameOf(one)}, ${one.name}`, () => act('stop', one.name))}
+            {button(`remove-${one.name}`, 'Delete', `Delete ${nameOf(one)}, ${one.name}`, () => ask(one.name))}
           </Box>
         ) : null}
       </Box>
@@ -119,18 +124,6 @@ export function drawFleet(fleet: Fleet | null, { ui, isDesktop, button, here, do
       </Box>
       {boxes.slice(0, SHOWN).map(draw)}
       {boxes.length > SHOWN && <Text>{`And ${boxes.length - SHOWN} more. To see all, type in a terminal: sandbox list`}</Text>}
-      {old.size > WORTH_IT && (
-        <Box flexDirection="column" gap={isDesktop ? 'sm' : 0} {...card(TINT.ask, true)}>
-          <Box alignItems="center" gap={1}>
-            {isDesktop && <Box flexShrink={0}><Svg source={ICONS.sweep} alt="" /></Box>}
-            <Box flexDirection="column" flexShrink={1} minWidth={0}>
-              <Text bold weight="semibold">{`${sizeWords(old.size)} can go`}</Text>
-              <Text dimColor size="footnote" wrap="wrap">Old versions of the Linux that sandboxes start from. No sandbox uses them.</Text>
-            </Box>
-          </Box>
-          {doing?.kind === 'clean' ? <Progress label="Cleaning up" /> : !doing && <Box justifyContent="flex-end">{button('clean', 'Clean up', `Clean up ${sizeWords(old.size)}`, () => act('clean', ''), 'primary')}</Box>}
-        </Box>
-      )}
       {shared > 0 && <Text dimColor size="footnote" wrap="wrap">{`All sandboxes share the ${sizeWords(shared)} that they start from. It is part of the disk number at the top.`}</Text>}
     </Box>
   )

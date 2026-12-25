@@ -1,12 +1,13 @@
 import { ui } from '../ui.mjs';
 import * as sbx from '../sbx.mjs';
-import { findSandbox, loadState } from '../state.mjs';
+import { findSandbox, loadState, updateState } from '../state.mjs';
 import { UserError } from '../errors.mjs';
 import { unsentWork } from '../work.mjs';
 import { ago, clean, plural } from '../text.mjs';
 import { tilde } from '../self.mjs';
 import { getProfile } from '../profiles.mjs';
 import { projectsOf } from '../projects.mjs';
+import { cleanLater, forgetImages, keptSize } from '../images.mjs';
 import { memoryWords, sizeWords, usage } from '../usage.mjs';
 
 export async function overview() {
@@ -52,15 +53,20 @@ export function printBoxes(rows) {
 }
 
 // Everything for the overview in the panel. It never looks inside a sandbox, so it is quick and wakes nothing.
+const TRY_AGAIN = 10 * 60000; // when something could not be removed
 async function forPanel() {
-  const { sandboxes } = loadState();
+  const { sandboxes, cleanedAt = 0 } = loadState();
   const { boxes, old, ...rest } = await usage();
+  if (old.ids.length && Date.now() - cleanedAt > TRY_AGAIN) {
+    updateState((s) => void (s.cleanedAt = Date.now()));
+    cleanLater();
+  }
   const about = (name) => {
     const box = sandboxes[name];
     if (!box?.repoName) return { title: null, projects: [], made: null };
     return { title: getProfile(box.profile).title, projects: projectsOf(box).map((p) => clean(p.repoName)), made: ago(box.createdAt) };
   };
-  return { ...rest, old: { size: old.size, count: old.ids.length }, boxes: boxes.map((b) => ({ ...b, name: clean(b.name), ...about(b.name), isMaking: sandboxes[b.name]?.status === 'creating' })) };
+  return { ...rest, boxes: boxes.map((b) => ({ ...b, name: clean(b.name), ...about(b.name), isMaking: sandboxes[b.name]?.status === 'creating' })) };
 }
 
 export async function list(_args, options) {
@@ -72,7 +78,7 @@ export async function list(_args, options) {
   }
   if (!rows.length) {
     ui.line('You have no sandboxes.');
-    ui.next([['Make the safest kind for the project you are in', 'sandbox terminal']]);
+    ui.next([['Make one for the project you are in', 'sandbox terminal']]);
     return;
   }
   ui.line(plural(rows.length, 'sandbox', 'sandboxes'));
@@ -92,10 +98,13 @@ export async function stop(args) {
   ui.ok(`${name} is off. Its files and its chat are still there, and it starts again with your next message.`);
 }
 
-export async function cleanUp() {
+export async function cleanUp(_args, options) {
+  const kept = options.images ? keptSize() : 0;
+  if (options.images) forgetImages();
+  if (kept) ui.ok(`Removed ${sizeWords(kept)} of Docker images. New sandboxes download them again.`);
   const { old } = await usage();
   const gone = await Promise.all(old.ids.map((id) => sbx.removeImage(id).then(() => true, () => false)));
-  if (!old.ids.length) return ui.ok('There is nothing to clean up.');
+  if (!old.ids.length) return kept ? undefined : ui.ok('There is nothing to clean up.');
   if (!gone.some(Boolean)) throw new UserError('The old versions could not be removed.', { next: 'Try again when no sandbox is being made.' });
   ui.ok(`Removed ${plural(gone.filter(Boolean).length, 'old version')} of Docker's Linux for Claude. Your sandboxes did not change.`);
 }

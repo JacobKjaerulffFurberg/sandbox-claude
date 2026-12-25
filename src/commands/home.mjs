@@ -33,10 +33,10 @@ export async function home(_args, options) {
     ...(last ? [{ label: `Continue in ${last.name}`, detail: `${getProfile(last.profile).title}, ${last.status}, last used ${ago(lastUsed(last))}`, value: () => terminal([last.name], options) }] : []),
     ...(here
       ? [
+          { label: `Start a ${last ? 'new ' : ''}sandbox for ${here}`, detail: getProfile('web').summary, value: start('web') },
           { label: `Start a ${last ? 'new ' : ''}strict sandbox for ${here} (safest)`, detail: getProfile('strict').summary, value: start('strict') },
-          { label: `Start a ${last ? 'new ' : ''}web sandbox for ${here}`, detail: getProfile('web').summary, value: start('web') },
         ]
-      : [{ label: 'Choose a project and open Claude in a strict sandbox', detail: getProfile('strict').summary, value: async () => terminal([await pickRepo()], options) }]),
+      : [{ label: 'Choose a project and open Claude in a sandbox', detail: getProfile('web').summary, value: async () => terminal([await pickRepo()], options) }]),
     ...(others.length ? [{ label: last ? 'Open another sandbox' : 'Open a sandbox', value: async () => terminal([await only('Open which one?', others)], options) }] : []),
     ...(ready.length ? [{ label: 'Review work and send it', value: () => send([], options) }] : []),
     ...(ready.length ? [{ label: 'See or change what a sandbox can reach', value: async () => changePermissions(await only('Which sandbox?', ready)) }] : []),

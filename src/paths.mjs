@@ -16,6 +16,7 @@ export const paths = {
   bin: path.join(ROOT, 'bin'),
   repos: path.join(ROOT, 'repos'),
   backups: path.join(ROOT, 'backups'),
+  images: path.join(ROOT, 'images'),
   logs: path.join(ROOT, 'logs'),
   run: path.join(ROOT, 'run'),
   config: path.join(ROOT, 'config.json'),

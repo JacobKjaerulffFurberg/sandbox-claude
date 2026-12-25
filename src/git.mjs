@@ -14,6 +14,8 @@ export const git = (cwd, args, options = {}) =>
     env: { ...ENV, ...options.env },
   });
 
+// For the few settings of Git that are a command line.
+export const quote = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
 export const gitText = async (cwd, args, options) => (await git(cwd, args, options)).stdout.trim();
 export const gitOk = async (cwd, args) => (await git(cwd, args, { allowFail: true })).code === 0;
 export const gitList = async (cwd, args, options) => (await git(cwd, args, options)).stdout.split('\0').filter(Boolean);

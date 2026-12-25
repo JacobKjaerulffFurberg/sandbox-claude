@@ -4,9 +4,9 @@
 import * as sbx from './sbx.mjs';
 import { run } from './proc.mjs';
 import { getTools, tool } from './config.mjs';
-import { branchProblem, git, gitList, gitOk, gitText, serverPage, stripCredentials } from './git.mjs';
+import { branchProblem, git, gitList, gitOk, gitText, quote, serverPage, stripCredentials } from './git.mjs';
 import { loadState, updateState } from './state.mjs';
-import { loose, NOBODY, ownChecks, projectsOf, saveProject } from './projects.mjs';
+import { basesOf, loose, NOBODY, ownChecks, projectsOf, saveProject } from './projects.mjs';
 import { unsentWork } from './work.mjs';
 import { canHideCode, looksSecret, riskOf } from './risky.mjs';
 import { clean, cleanBlock, plural } from './text.mjs';
@@ -15,7 +15,6 @@ import { platform } from '../platform/index.mjs';
 export const DIFF = ['--no-ext-diff', '--no-textconv', '--no-color', '--ignore-submodules=none', '--no-renames'];
 const SHOWN = { file: 20000, all: 60000 }; // signs of the changes themselves, for the panel
 const ALONE = process.stdin.isTTY ? {} : { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }; // nobody could type a password
-const quote = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
 
 const refsOf = (name) => `refs/remotes/sandbox-${name}/`;
 const fetchWork = (name, project) =>
@@ -27,16 +26,19 @@ const fetchWork = (name, project) =>
 // The branches with new commits that were not sent yet. One that is part of another is left out.
 async function newWork(name, project) {
   const cwd = project.stagingPath;
+  const isIn = (one, other) => gitOk(cwd, ['merge-base', '--is-ancestor', one, other]);
+  const isOld = async (tip) => (await Promise.all(basesOf(project).map((base) => isIn(tip, base)))).some(Boolean);
   const refs = (await gitText(cwd, ['for-each-ref', '--format=%(refname) %(objectname)', refsOf(name)])).split('\n').filter(Boolean).map((l) => l.split(' '));
+  const own = await Promise.all(refs.map(async ([ref, tip]) => ref !== `${refsOf(name)}HEAD` && !(await isOld(tip))));
   const all = refs
-    .filter(([ref, tip]) => ref !== `${refsOf(name)}HEAD` && tip !== project.baseCommit)
+    .filter((_, i) => own[i])
     .map(([ref, tip]) => ({ name: ref.slice(refsOf(name).length), tip }))
     // Of two names for the same commit, the one that Claude chose says more.
     .sort((a, b) => (a.name === project.branch) - (b.name === project.branch));
   const fresh = [];
   for (const one of all.filter((b) => !project.sentCommits?.includes(b.tip))) {
     let isPart = fresh.some((other) => other.tip === one.tip);
-    for (const other of all) if (!isPart && other.tip !== one.tip) isPart = await gitOk(cwd, ['merge-base', '--is-ancestor', one.tip, other.tip]);
+    for (const other of all) if (!isPart && other.tip !== one.tip) isPart = await isIn(one.tip, other.tip);
     if (!isPart) fresh.push(one);
   }
   return { fresh, hasSent: all.length > 0 };
@@ -69,9 +71,14 @@ async function goalOf(name, project) {
 const hunks = (text) => text.slice(text.search(/^@@ /m)).trimEnd();
 async function lookAt(project, work) {
   const cwd = project.stagingPath;
-  // Work that was sent before was seen before.
-  let start = project.baseCommit;
-  for (const sent of project.sentCommits || []) if (await gitOk(cwd, ['merge-base', '--is-ancestor', sent, work.tip])) start = sent;
+  // Work that was sent before was seen before, and the person's own commits are not work from here. So it starts at the last
+  // of those.
+  let [start, least] = [project.baseCommit, Infinity];
+  for (const known of [...basesOf(project), ...(project.sentCommits || [])]) {
+    if (!(await gitOk(cwd, ['merge-base', '--is-ancestor', known, work.tip]))) continue;
+    const count = Number(await gitText(cwd, ['rev-list', '--count', `${known}..${work.tip}`]));
+    if (count < least) [start, least] = [known, count];
+  }
   const range = `${start}..${work.tip}`;
   const [commits, numbers, log, raw, patch, body, authors] = await Promise.all([
     gitList(cwd, ['log', '-z', '--no-show-signature', '--format=%h  %s', range]),
@@ -136,7 +143,7 @@ export async function review(name, box, { branch } = {}) {
       // The sandbox chose this name. With "claude/" in front it can't be a branch that others use, such as "staging".
       const target = branch || (one.name.startsWith('claude/') ? one.name : `claude/${one.name}`);
       const why = await branchProblem(target, goal.main ?? null);
-      const isRewritten = !(await gitOk(project.stagingPath, ['merge-base', '--is-ancestor', project.baseCommit, one.tip]));
+      const isRewritten = !(await Promise.all(basesOf(project).map((base) => gitOk(project.stagingPath, ['merge-base', '--is-ancestor', base, one.tip])))).some(Boolean);
       const seen = isRewritten ? { commits: [], text: '', files: [], checks: [] } : await lookAt(project, one);
       const first = seen.commits.at(-1)?.replace(/^\S+\s+/, '');
       const list = seen.commits.length > 1 ? seen.commits.toReversed().slice(0, 40).map((c) => `- ${c.replace(/^\S+\s+/, '')}`).join('\n') : '';

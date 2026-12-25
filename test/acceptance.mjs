@@ -320,9 +320,9 @@ try {
 
   await test(13, 'Deleting a sandbox with unsent work is refused', async (ok) => {
     const r = await cli(['remove', web.name]);
-    ok(r.code === 1 && /would be lost/.test(r.all), 'commits: not refused', r.all);
+    ok(r.code === 4 && /would be lost/.test(r.all), 'commits: not refused', r.all);
     const dirty = await cli(['remove', strict.name]);
-    ok(dirty.code === 1 && /not committed/.test(dirty.all), 'uncommitted files: not refused', dirty.all);
+    ok(dirty.code === 4 && /not committed/.test(dirty.all), 'uncommitted files: not refused', dirty.all);
     const wrong = await typed(['remove', web.name], [['name: ', 'yes']]);
     ok(wrong.code === 1 && /did not match/.test(wrong.all), 'a wrong name was accepted', wrong.all);
     ok((await ourSandboxes()).length === 2, 'a sandbox disappeared');
@@ -464,6 +464,13 @@ try {
     for (let i = 0; i < 40 && !offer.length; i++) offer = await waiting();
     await give(offer[0].host);
     ok((await over).code === 1 && fs.readFileSync(path.join(live, 'r.txt'), 'utf8') === 'new', 'a file was replaced', (await over).stdout);
+    // Never what can start a program, also not after the yes, and what was added is marked as downloaded.
+    const program = add('printf 1 > conftest.py; printf 1 > ok.csv; add-files "$1" conftest.py ok.csv');
+    offer = [];
+    for (let i = 0; i < 40 && !offer.length; i++) offer = await waiting();
+    await give(offer[0].host);
+    ok(/conftest\.py \(this kind of file/.test((await program).stdout) && !fs.existsSync(path.join(live, 'conftest.py')), 'a file that can run was added', (await program).stdout);
+    ok(spawnSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', path.join(live, 'ok.csv')]).status === 0, 'the file is not marked as downloaded');
     ok((await cli(['give', strict.name, '--back=team'])).code === 0 && (await cli(['give', strict.name, `--back=add:${live}`])).code === 0 && (await read()).code !== 0 && fs.existsSync(path.join(live, 'in', 'a.txt')), 'it could not be taken back');
     // The home folder itself can be given. The unit tests do that with a made-up one, never with the real one.
     const all = await cli(['give', strict.name, path.dirname(os.homedir())]);
@@ -520,7 +527,8 @@ try {
     const file = path.join(root, 'state.json');
     const before = JSON.parse(fs.readFileSync(file, 'utf8'));
     fs.writeFileSync(file, JSON.stringify({ ...before, usual: { ...before.usual, [before.sandboxes[strict.name].repoPath]: [{ host: 'example.org', access: 'read' }, { host: 'example.com', access: 'full', inside: true }, { host: 'example.net', access: 'read' }] } }));
-    const first = await say('The secret word is mango. Run exactly: echo from-$(uname -s)  Then say done.', '--new', '--profile', 'strict', '--open', 'example.org', '--open', 'example.com', '--open', 'evil.example', '--drop', 'example.net');
+    await cli(['join', '--new', '--chat', chat], { cwd: p.folder });
+    const first = await say('The secret word is mango. Run exactly: echo from-$(uname -s)  Then say done.', '--profile', 'strict', '--open', 'example.org', '--open', 'example.com', '--open', 'evil.example', '--drop', 'example.net');
     const name = first.events.find((e) => e.is === 'in')?.name;
     ok(first.code === 0 && state()[name] && name !== strict.name, 'no new sandbox', first.all);
     ok(state()[name].sites.map((s) => `${s.host} ${s.access}`).join() === 'example.org read' && /example\.com is not open/.test(first.text), 'the websites of last time are wrong', JSON.stringify(state()[name].sites) + first.text);
@@ -528,8 +536,39 @@ try {
     ok(first.events.some((e) => e.is === 'step' && e.kind === 'run') && first.events.some((e) => e.is === 'done' && e.ok && e.text.includes('from-Linux')) && first.events.at(-1).is === 'end', 'the steps did not come back', first.all);
     const second = await say('What is the secret word? One word.');
     ok(second.code === 0 && /mango/i.test(second.text) && second.events[0].name === name, 'it forgot the chat, or chose another sandbox', second.all);
-    const panel = JSON.parse((await cli(['watch', p.folder, '--once', '--chat', chat])).stdout).current;
-    ok(panel?.name === name, 'the panel shows another sandbox', JSON.stringify(panel));
+    // A new chat goes on in the same sandbox, with the newest commit. The first chat is told, and keeps its code until then.
+    const commit = async (file) => {
+      fs.writeFileSync(path.join(p.folder, file), 'newer');
+      await git(p.folder, ['add', file]);
+      await git(p.folder, ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-qm', file]);
+    };
+    const look = async (id) => JSON.parse((await cli(['watch', p.folder, '--once', '--chat', id])).stdout).current;
+    const [other, third] = ['22222222', '33333333'].map((start) => chat.replace(/^1+/, start));
+    await commit('newer.txt');
+    await inside(name, 'sudo touch /opt/installed');
+    ok((await look(chat)).newer[0]?.commits === 1, 'the panel does not tell of the new commit');
+    const told = await cli(['join', '--chat', other], { cwd: p.folder });
+    ok(/^Reusing sandbox \S{4}, last used .* for "What is the secret word\? One word\."|^Reusing sandbox \S{4}, last used .* for "The secret word/.test(told.stdout.trim()), 'it does not say what the sandbox was used for', told.all);
+    ok((await look(other)).name === name && !(await look(other)).isMine, 'the panel shows another sandbox');
+    const again = await say('Run exactly: cat newer.txt; ls /opt; git status --short  Then say done.', '--chat', other);
+    ok(again.code === 0 && again.events.find((e) => e.is === 'in')?.name === name && /Reusing sandbox/.test(again.text) && /newest commit/.test(again.text), 'it did not reuse the sandbox', again.all);
+    ok(again.events.some((e) => e.is === 'done' && /newer[^]*installed/.test(e.text)), 'the new commit or what was installed is not there', again.all);
+    // Work that was not sent stays, and the new commits wait beside it until Claude is told to take them.
+    await inside(name, 'echo x > work.txt && git add work.txt && git commit -qm "Add work"');
+    await commit('newest.txt');
+    // Two chats never work there at the same time: the third waits for the one that is at work, and can ask for a new one.
+    await cli(['join', name, '--chat', third]); // else it gets the other sandbox of this project, where nobody is
+    const busy = say('Run exactly: sleep 12; echo slept  Then say done.', '--chat', other);
+    for (const start = Date.now(); !(await look(third)).busy && Date.now() - start < 20000; );
+    ok((await look(third)).busy?.about?.startsWith('Run exactly: sleep'), 'the panel does not say that it is in use', JSON.stringify(await look(third)));
+    const order = [];
+    const [slept, waited] = await Promise.all([busy.then((r) => (order.push('first'), r)), say('Run exactly: ls  Then say done.', '--chat', third).then((r) => (order.push('second'), r))]);
+    ok(slept.code === 0 && waited.code === 0 && order[0] === 'first' && /is in use by another chat: "Run exactly: sleep/.test(waited.text), 'two chats worked there at once', slept.all + waited.all);
+    ok(/still has 1 commit in shop that you did not send\. So your newest commit of shop did not come in/.test(waited.text) && waited.events.some((e) => e.is === 'done' && /work\.txt/.test(e.text) && !/newest\.txt/.test(e.text)), 'work was lost', waited.all);
+    const found = JSON.parse((await cli(['send', name, '--review'])).stdout);
+    ok(found.items.length === 1 && !found.items[0].problem && found.items[0].files.map((f) => f.file).join() === 'work.txt', 'the review shows the wrong work', JSON.stringify(found.items));
+    ok(/gets a new sandbox/.test((await cli(['join', '--new', '--chat', chat.replace(/^1+/, '44444444')], { cwd: p.folder })).stdout), 'a new one can not be asked for');
+    await inside(name, 'git reset -q --hard HEAD~1');
     const kept = await typed(['remove', name], [['yes or no: ', '']]);
     ok(kept.code === 130 && Boolean(state()[name]), 'it was deleted without a yes', kept.all);
     const gone = await typed(['remove', name], [['yes or no: ', 'yes']]);
@@ -621,6 +660,54 @@ try {
     ok(out.code === 0 && (await panel()).current.projects.map((o) => o.name).join() === 'shop,shop-api' && fs.existsSync(path.join(config.folder, 'README.md')), 'it could not be taken out', out.all);
   });
 
+  await test('A24', 'New commits come into a sandbox that is used again, and never cost work or mix into the review', async (ok) => {
+    const { catchUp } = await import('../src/projects.mjs');
+    const mine = await project('again');
+    const { name } = await make(mine.folder, 'web');
+    const commit = async (file, folder = mine.folder) => {
+      fs.writeFileSync(path.join(folder, file), file);
+      await git(folder, ['add', file]);
+      await git(folder, ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-qm', file]);
+      return gitText(folder, ['rev-parse', 'HEAD']);
+    };
+    const see = async () => JSON.parse((await cli(['send', name, '--review'])).stdout).items;
+    const files = (item) => item.files.map((f) => f.file).join();
+    const head = async () => (await inside(name, 'git rev-parse HEAD')).stdout.trim();
+    // Work that was sent is kept as its branch, and the project starts from the newest commit, on a new one.
+    await inside(name, 'echo a > a.txt && git add a.txt && git commit -qm "Add a" && mkdir -p node_modules && echo node_modules > .git/info/exclude && touch node_modules/kept');
+    const [first] = await see();
+    ok((await cli(['send', name, `--tip=${first.tip}`])).code === 0, 'it was not sent');
+    const newer = await commit('b.txt');
+    const moved = await catchUp(name, '', { canMove: true });
+    const old = first.branch;
+    ok(moved.isMoved && moved.count === 1 && (await head()) === newer && state()[name].branch === `${old}-2` && (await inside(name, 'ls node_modules')).stdout.trim() === 'kept', 'the newest commit is not in it', JSON.stringify(state()[name]));
+    ok(!(await see()).length, 'the review shows work that was sent, or your own commits', JSON.stringify(await see()));
+    // Going on with what was sent before is an update of that, with only the new part.
+    await inside(name, `git switch -q ${old} && echo c > c.txt && git add c.txt && git commit -qm "Add c"`);
+    const [more, ...none] = await see();
+    ok(!none.length && files(more) === 'c.txt' && more.isUpdate && !more.problem, 'the review of older work is wrong', JSON.stringify([more, none]));
+    // Work that was not sent: nothing moves. After a merge, the review shows work from here, and none of your own commits.
+    const before = await head();
+    const third = await commit('d.txt');
+    ok(!(await catchUp(name, '')).isMoved && (await head()) === before, 'work was moved away');
+    await inside(name, 'git merge -q --no-edit computer/main && ls d.txt');
+    const [merged] = await see();
+    ok(!merged.problem && files(merged) === 'a.txt,c.txt' && !merged.commits.some((c) => /[bd]\.txt/.test(c)), 'your own commits are in the review', JSON.stringify(merged));
+    // With changes that are not committed, it never moves, whoever asks.
+    await inside(name, 'echo x >> c.txt');
+    const moving = await catchUp(name, '', { canMove: true }).then(() => 'moved', () => 'refused');
+    ok(moving === 'refused' && /x/.test((await inside(name, 'cat c.txt')).stdout), 'uncommitted work was lost', moving);
+    await inside(name, 'git checkout -q c.txt');
+    // A chat in a worktree of the project uses the same sandbox, with the code of that worktree.
+    const tree = path.join(temp, 'worktree');
+    await git(mine.folder, ['worktree', 'add', '-q', '-b', 'side', tree]);
+    const side = await commit('e.txt', tree);
+    const shown = JSON.parse((await cli(['watch', tree, '--once', '--chat', 'x'])).stdout).current;
+    await catchUp(name, '', { folder: tree, canMove: true });
+    ok(shown.name === name && (await head()) === side && side !== third && state()[name].baseBranch === 'side' && state()[name].repoPath === mine.folder, 'a worktree does not work', JSON.stringify(state()[name]));
+    ok((await typed(['remove', name], [['name: ', name]])).code === 0 && !state()[name], 'it could not be deleted');
+  });
+
   await test('A21', "A project's own Dockerfile and compose file work as they are, with only the websites that are allowed", async (ok) => {
     const sites = ['registry-1.docker.io', 'auth.docker.io', 'production.cloudflare.docker.com', 'production.cloudfront.docker.com', 'registry.npmjs.org'];
     const allowed = [];
@@ -648,6 +735,18 @@ require('http').createServer(async (q, r) => r.end(q.url !== '/all' ? process.en
     ok(!/proxy|sandbox-trusted/i.test(image.split(']\n')[0]) && /sandbox-trusted/.test(image) && /no-problems/.test(image), 'something of the sandbox is in the image', image);
     ok(Number((await inside(strict.name, 'df -BG --output=size /var/lib/docker | tail -1 | tr -dc 0-9')).stdout) > 50, 'there is not enough room for images');
     await inside(strict.name, 'docker compose -f try/compose.yaml down -t 1 2>&1; rm -r try');
+    // The next sandbox of this project gets the parts of the image from this computer: the servers that have them stay closed.
+    ok((await cli(['images', strict.name])).code === 0, 'the images were not kept');
+    const parts = fs.readdirSync(path.join(root, 'images'));
+    const own = (await sbx.script(strict.name, 'ctr -a /run/docker/containerd/containerd.sock -n moby content ls -q', [], { root: true })).stdout.split('\n').map((l) => l.slice(7)).filter(Boolean);
+    ok(parts.some((part) => fs.statSync(path.join(root, 'images', part)).size > 20e6) && own.some((part) => !parts.includes(part)), 'the layers were not kept, or what was built here was kept too', parts.join('\n'));
+    ok(parts.length > 5 && parts.every((part) => createHash('sha256').update(fs.readFileSync(path.join(root, 'images', part))).digest('hex') === part), 'a kept part is not what its name says', parts.join('\n'));
+    const next = JSON.parse(/^\{[^]*/m.exec((await cli(['create', state()[strict.name].repoPath, '--profile', 'strict', '--json'])).stdout)[0]).name;
+    for (const site of sites.slice(0, 2)) await cli(['allow', next, site]);
+    ok((await cli(['images', next, '--give'])).code === 0, 'the images were not given');
+    const pull = await sbx.script(next, 'mkdir /tmp/b && cd /tmp/b && printf "FROM node:24-alpine\\nRUN echo hi\\n" > Dockerfile && docker build -q -t next . && docker run --rm next node -p 6*7', [], { allowFail: true });
+    ok(/^42$/m.test(pull.stdout), 'the image was not there', pull.stdout + pull.stderr);
+    ok((await cli(['remove', next])).code === 0, 'it could not be deleted');
   });
 
   await test('A22', 'The overview measures a sandbox without waking it, and turning it off frees its memory', async (ok) => {

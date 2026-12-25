@@ -74,12 +74,11 @@ And ask Docker for SSH and browser settings for one sandbox.
 What took the most steps on a new Windows PC:
 
 - **The Hypervisor Platform.** The person copies a command into a PowerShell for administrators, restarts, and starts the setup again. The setup could offer to do it: Windows then asks for permission itself. After the restart, it only has to be started again.
-- **Git clone, then a script.** One line to paste would be enough, or a package for winget and Homebrew. A plugin for Claude Code could be simpler still, because most people only need `/sandbox`.
+- **Git clone, then a script.** One line to paste would be enough, or a package for winget and Homebrew. A plugin for Claude Code could be simpler still, because most people only need `/box`.
 - **Two sign-ins**, Docker and Claude. Both are needed. Say at the start that they come, so that nobody thinks it is stuck.
 - **A new terminal, and a restart of Claude.** Say it as the last line of the setup, and nothing else after it.
 
 ## 3. Make using it simpler
 
-- **The same kind of sandbox everywhere.** `/sandbox` makes a `web` one, and `sandbox terminal` a `strict` one, without Node.js. So the same project works in the chat, and can't run in the terminal. Best is `web` in both, with `strict` as a choice.
 - **Answer in the same window.** In a terminal, a request from Claude waits for `sandbox permissions` in a second terminal. Say it with a notification, or open that window by itself.
-- **Fewer words to know.** `sandbox` alone has a menu for everything. The README can start with that and `/sandbox`, and keep the other commands for later.
+- **Fewer words to know.** `sandbox` alone has a menu for everything. The README can start with that and `/box`, and keep the other commands for later.

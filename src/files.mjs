@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { holdsLogin, looksSecret, mayHoldLogin } from './risky.mjs';
+import { canHideCode, holdsKey, holdsLogin, looksSecret, mayHoldLogin } from './risky.mjs';
 import { paths, realPath as real } from './paths.mjs';
 import { stagingPath } from './state.mjs';
 import { clean, plural } from './text.mjs';
@@ -19,6 +19,8 @@ import { SHARED, numberOf } from './attach.mjs';
 
 const MOST = 500000; // files
 const LONGEST = 60000; // for looking through a folder. A network drive can be slow
+const LOOKED_INSIDE = 15000; // for looking in files for keys. After that, only their names count
+const SMALL = 64000; // a file with a key in it is hardly ever bigger
 const ATTACHED = 100; // files and folders, for a folder that has things to leave out in many places
 const GIVEN = '.given'; // in the folder that the sandbox can read
 const INSIDE = `/run/sandbox/source/${GIVEN}`; // the same folder, as the sandbox sees it
@@ -41,6 +43,15 @@ function hidesLogin(file) {
     return found.isFile() && (found.size > 1e6 || holdsLogin(fs.readFileSync(file, 'utf8')));
   } catch {
     return true;
+  }
+}
+// Any other small file: is there a key in it? A file that is only in iCloud is left alone, because reading would download it.
+function hidesKey(file, found = fs.statSync(file, { throwIfNoEntry: false })) {
+  if (!found?.isFile() || !found.size || found.size > SMALL || found.blocks === 0 || !canHideCode(file)) return false;
+  try {
+    return holdsKey(fs.readFileSync(file, 'latin1'));
+  } catch {
+    return false; // then the sandbox can't read it either
   }
 }
 // Folders of programs, right in the home folder. They are left out of it, and can be asked for by name.
@@ -79,7 +90,7 @@ export const nameOf = (file) => (file === home() ? '~ (your home folder)' : clea
 // Why a file is never given, in plain words. Null if it can be.
 export function whyNot(file) {
   if (file !== home() && inside(home(), file)) return 'That is more than your own files. Claude can ask for your home folder: ~';
-  return isPrivate(file) || hidesLogin(file) ? 'It looks like it holds a password or a key.' : null;
+  return isPrivate(file) || hidesLogin(file) || hidesKey(file) ? 'It looks like it holds a password or a key.' : null;
 }
 
 // What a person should know before they say yes. Null if there is nothing special about it.
@@ -92,7 +103,7 @@ export function warningFor(file, box) {
 
 const size = (bytes) => (bytes < 1000 ? plural(bytes, 'byte') : bytes < 1e6 ? `${Math.round(bytes / 1000)} KB` : bytes < 1e9 ? `${(bytes / 1e6).toFixed(1)} MB` : `${(bytes / 1e9).toFixed(1)} GB`);
 
-// What the panel says about a path that Claude asks for. It looks at the file itself, and only in settings such as .npmrc at what is in it.
+// What the panel says about a path that Claude asks for. It looks at the file itself, and in a small one for a key or a password.
 export function describe(asked, box) {
   const file = lookUp(asked, box);
   const shown = nameOf(file);
@@ -113,12 +124,20 @@ async function plan(top) {
   const left = { secret: [], programs: [], closed: [], away: [] };
   let count = 0;
   const until = Date.now() + LONGEST;
+  let inside = LOOKED_INSIDE; // what is left of it, in milliseconds
+  const holds = (one, found) => {
+    if (inside <= 0) return false;
+    const start = performance.now();
+    const is = hidesKey(one, found);
+    inside -= performance.now() - start;
+    return is;
+  };
   const visit = (one, found, disk) => {
     const near = path.relative(top, one);
     const name = path.basename(one);
     if (one === own || (isHome && path.dirname(one) === top && ofPrograms(name))) return left.programs.push(near), false;
     if (found.isSymbolicLink()) return true;
-    if (one !== top && (isPrivate(one) || hidesLogin(one))) return left.secret.push(near), false;
+    if (one !== top && (isPrivate(one) || hidesLogin(one) || holds(one, found))) return left.secret.push(near), false;
     const item = { from: one, to: path.relative(path.dirname(top), one), size: found.size, disk: found.dev, isFolder: found.isDirectory(), isAsOne: found.dev === disk && !(found.isFile() && found.size > 0 && found.blocks === 0) };
     if (!item.isFolder) {
       if (!found.isFile()) return false;
@@ -143,14 +162,14 @@ async function plan(top) {
       if (its && !visit(file, its, found.dev)) isWhole = false;
     }
     if (!isWhole) return false;
-    const inside = items.splice(start);
+    const its = items.splice(start);
     folders.length = inFolders - 1;
-    items.push({ ...item, isAsOne: item.isAsOne && inside.every((i) => i.isAsOne), count: inside.reduce((sum, i) => sum + (i.count ?? 1), 0), size: inside.reduce((sum, i) => sum + i.size, 0) });
+    items.push({ ...item, isAsOne: item.isAsOne && its.every((i) => i.isAsOne), count: its.reduce((sum, i) => sum + (i.count ?? 1), 0), size: its.reduce((sum, i) => sum + i.size, 0) });
     return true;
   };
   const found = fs.lstatSync(top);
   visit(top, found, found.dev);
-  return { items, folders, left };
+  return { items, folders, left, isNamesOnly: inside <= 0 };
 }
 
 // The files in a folder, for when the disk can't take it as a whole. Its folders are made here.
@@ -227,7 +246,7 @@ export async function giveIn(name, box, input, disks = platform, attach = null) 
   if (!fs.existsSync(file)) throw new UserError(`There is no such file: ${shown}`);
   const no = whyNot(file);
   if (no) throw new UserError(`${shown} was not given. ${no}`);
-  const { items, folders, left } = await plan(file);
+  const { items, folders, left, isNamesOnly } = await plan(file);
 
   const given = box.files || [];
   const base = clean(path.basename(file));
@@ -265,7 +284,7 @@ export async function giveIn(name, box, input, disks = platform, attach = null) 
     }
     const out = [['may hold a password', left.secret], ['belong to programs', left.programs], ['are in iCloud and not on this computer', left.away], ['are too big to copy', names(big)], ['could not be read', [...left.closed, ...names(gone)]]].filter(([, files]) => files.length);
     const sum = (what) => there.reduce((total, one) => total + what(one), 0);
-    return { from: file, as, to: `${live.length ? SHARED : INSIDE}/${as}`, mounts: live.map(placeOf), isCopied, count: sum((one) => one.count ?? 1), size: size(sum((one) => one.size)), left: out.map(([why, files]) => ({ why, files: files.map(clean) })), shown };
+    return { from: file, as, to: `${live.length ? SHARED : INSIDE}/${as}`, mounts: live.map(placeOf), isCopied, count: sum((one) => one.count ?? 1), size: size(sum((one) => one.size)), left: out.map(([why, files]) => ({ why, files: files.map(clean) })), isNamesOnly, shown };
   } finally {
     moveOut(fresh);
     emptyTrash();

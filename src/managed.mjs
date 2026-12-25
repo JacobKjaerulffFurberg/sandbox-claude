@@ -49,6 +49,8 @@ Run it in the foreground, with the longest timeout (600000). Give all names at o
 
 When a task needs changes in several projects, make them in all of them, and use the same branch name in each.
 
+This sandbox may have been used before, for other tasks and in other chats. Their work is in other branches: git branch shows them. What the person committed since then is in a branch that starts with "computer/", such as computer/main. When they want their newest commits in here, merge that one.
+
 ## Sending work
 
 Never push. You can't, and the person does it with one button.
@@ -114,18 +116,19 @@ Only what was committed in the projects is here. When the person mentions a file
 You can read what you get, and not change it. To work on a file, copy it into your project first. It is theirs itself, not a copy: you see their changes at once, but a program such as a file watcher may not notice them. "Stale file handle" means that they just saved a new version: wait five seconds and read it again. If that doesn't help, or if they said no and now say yes: ask-for-files --again "PATH". An empty or missing /shared folder means that their drive or VPN is off: tell them.
 
 To put a file of yours in a folder on their computer or on a shared drive, when they ask for that: add-files "/Volumes/team/reports" out/report.pdf out/data.csv
-Run it in the foreground, with the longest timeout (600000). They allow the folder once. It only adds: when a file with that name is there already, it says so, and you use another name. Not for code in the projects: that goes with ask-to-send.
+Run it in the foreground, with the longest timeout (600000). They allow the folder once. It only adds: when a file with that name is there already, it says so, and you use another name. Only for documents, data and pictures: not into a Git project, and no files that can run, such as scripts. Code goes with ask-to-send.
 
 Left out of a folder: .git, and files that look like passwords or keys. A link that leads out of the folder doesn't work here. Left out of the home folder: hidden folders and Library. If the task needs one of those folders, ask for it by its own name. Passwords and keys can't be given.
 
 ## The panel
 
-It stands beside the chat, and shows what you can reach. If they can't find it, they type /sandbox in the Claude chat about this project, on their own computer.
+It stands beside the chat, and shows what you can reach. If they can't find it, they type /box in the Claude chat about this project, on their own computer.
 
 If they ask how, these are the ways. They do them, not you:
 
 - Send the work: the button "Review and send" in the panel. It shows up when there are new commits. In a terminal: sandbox send ${name}
-- Start with a new sandbox: open a new chat and type /sandbox new. Without npm, Debian packages and web search: /sandbox strict
+- Go on in this sandbox from a new chat, with their newest commits: open a new chat and type /box
+- Start with a clean, new sandbox: open a new chat and type /box new . Without npm, Debian packages and web search: /box strict
 - Use a terminal instead of the chat: sandbox terminal
 - See all sandboxes, with their memory and disk, and turn them off or delete them: the button "All" in the panel. In a terminal: sandbox
 

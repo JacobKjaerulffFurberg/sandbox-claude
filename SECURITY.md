@@ -13,7 +13,7 @@ GitHub        <-  clean copy on your computer  <-  only when you press "Send"
 
 ### When Claude asks for a website
 
-Claude in the sandbox runs `ask-for-website NAME` and waits. The request shows up in the `/sandbox` panel on your computer. Only your answer opens the website, there or with `sandbox permissions`, with a rule on your computer, for downloads, in that one sandbox. It can ask in the same way to send data there too. When the list in the panel has just changed, its buttons wait a second, and the keyboard never lands on **Allow** by itself. Then your computer writes "yes" or "no" in a file in the sandbox, so Claude knows it can go on. Claude could change that file, but it opens nothing: the rule decides. This is tested.
+Claude in the sandbox runs `ask-for-website NAME` and waits. The request shows up in the `/box` panel on your computer. Only your answer opens the website, there or with `sandbox permissions`, with a rule on your computer, for downloads, in that one sandbox. It can ask in the same way to send data there too. When the list in the panel has just changed, its buttons wait a second, and the keyboard never lands on **Allow** by itself. Then your computer writes "yes" or "no" in a file in the sandbox, so Claude knows it can go on. Claude could change that file, but it opens nothing: the rule decides. This is tested.
 
 ### When Claude asks for a file
 
@@ -26,11 +26,11 @@ Claude runs `ask-for-files PATH` and waits. The question travels as the name of 
 
 You can take files back, but Claude may remember what it read.
 
-Your computer looks up where the path really leads and shows you that. It refuses keys, `.env` files, what browsers keep, and more than your own home folder. For your whole home folder, hidden folders, `Library` (on Windows `AppData`) and folders of the system it shows a warning, and you decide. In a folder, `.git` and files that look like secrets are left out, and from the home folder also `Library` or `AppData`, and hidden folders. It can only recognise secrets by their names, so look at what you give. The sandbox isn't told whether a file exists.
+Your computer looks up where the path really leads and shows you that. It refuses keys, `.env` files, what browsers keep, and more than your own home folder. For your whole home folder, hidden folders, `Library` (on Windows `AppData`) and folders of the system it shows a warning, and you decide. In a folder, `.git` and files that look like secrets are left out, and from the home folder also `Library` or `AppData`, and hidden folders. It recognises secrets by their names, and looks in small files for private keys and the tokens of well-known services. In a very big folder, it stops looking inside after 15 seconds, and says so. It can't find every secret, so look at what you give. The sandbox isn't told whether a file exists.
 
 ### When Claude adds files to a folder
 
-Claude runs `add-files FOLDER FILE`. The sandbox can't write in the folder. After you allowed that folder, your computer gets the files and puts them there, from then on without asking again. It never replaces a file, takes only plain file names (none that start with a dot), and refuses folders where a new file could start a program, such as your home folder itself, hidden folders, `Library`, `AppData` and folders of the system. It doesn't look at what is in the files, so treat them as you would a file from the internet. This is tested on a Mac.
+Claude runs `add-files FOLDER FILE`. The sandbox can't write in the folder. After you allowed that folder, your computer gets the files and puts them there, from then on without asking again. It never replaces a file, takes only plain file names (none that start with a dot), and refuses files that can start a program or that tools follow by themselves, such as scripts, installers, `package.json` and `CLAUDE.md`. It also refuses every Git project, so code always goes through the review, and folders where a new file could start a program, such as your home folder itself, hidden folders, `Library`, `AppData` and folders of the system. It doesn't look at what is in the files. They are marked as downloaded, so your computer warns before it starts anything in them, but not every shared drive keeps that mark. This is tested on a Mac.
 
 ### When Claude asks for another project
 
@@ -40,13 +40,21 @@ Claude runs `ask-for-project NAME`, which travels in the same way. Your computer
 
 Your computer gets the commits, checks them and shows them. It never runs or opens what is in them. **Send** pushes exactly the commits that were on your screen, also when Claude has made more since then. The title and the text of a pull request come from the sandbox. An "@name" in them doesn't call anybody.
 
+### When a sandbox is used again
+
+A new chat goes on in the sandbox of the project. So everything that was installed or changed in there is still there, also a bad package, and so are the websites and folders that you allowed. It still can't reach more than that. For a task with something you don't trust, start with `/box new`, and delete that sandbox afterwards.
+
+### When Docker images are kept
+
+Your computer keeps the parts of images that a sandbox downloaded, for the next sandbox of the same project. A sandbox can't use this to change what another one runs: only the parts are kept, not which image they belong to. Docker in the new sandbox asks the server for that, and each part is checked against its checksum, here and by Docker. Images that were built from your code are not kept. This is tested on a Mac.
+
 ### When you look at an app
 
 Only after your click can your computer reach the app in the sandbox, at an address such as `http://localhost:3000`. Others on your network can't. The page itself runs in your browser, so it is outside the sandbox. See below what that means.
 
 ### When your chat works in the sandbox
 
-After `/sandbox`, what you type and the pictures you add go to Claude in the sandbox. Its answers and steps come back as text. The chat window itself is still the one on your computer, so this is how the two stay apart:
+After `/box`, what you type and the pictures you add go to Claude in the sandbox. Its answers and steps come back as text. The chat window itself is still the one on your computer, so this is how the two stay apart:
 
 - The Claude on your computer isn't asked for an answer. Only the title of the chat is made from what you typed, as in every chat.
 - All tools of your computer are refused in this chat. A step that you see, such as "Run a command in the sandbox", already happened in there. Nothing that comes back is run here.
@@ -64,7 +72,7 @@ Each sandbox is a microVM from Docker Sandboxes, with its own Linux kernel. The 
 | Other files | Only clean copies of the projects you chose are shared, and what you say yes to. All of it is read-only |
 | `.env` and other ignored files | Only committed files are copied |
 | Other branches and tags | Only the current branch is copied |
-| Old commits | Left out in the strict profile |
+| Old commits | Left out in the strict profile, also when newer ones come in |
 | SSH keys and GitHub login | Never enter the VM. Sending happens on your computer |
 | Your browser (Claude in Chrome) | Its route is blocked on your computer, and Claude in the VM refuses all MCP servers |
 | Claude connectors (mail, files, chat) | Their route is blocked in every profile, and Claude in the VM refuses them too |

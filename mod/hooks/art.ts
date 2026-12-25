@@ -20,7 +20,6 @@ export const ICONS = {
   unfolded: icon(line('M8 10l4 4 4-4')),
   app: icon('<rect x="3.8" y="5" width="16.4" height="14" rx="2.4" stroke="currentColor" stroke-width="1.6"/>' + line('M4 9.2h16M6.8 7.1h.01M9.2 7.1h.01')),
   boxes: icon('<rect x="4" y="4" width="7" height="7" rx="2" stroke="currentColor" stroke-width="1.6"/><rect x="13" y="4" width="7" height="7" rx="2" stroke="currentColor" stroke-width="1.6"/><rect x="4" y="13" width="7" height="7" rx="2" stroke="currentColor" stroke-width="1.6"/><rect x="13" y="13" width="7" height="7" rx="2" stroke="currentColor" stroke-width="1.6"/>'),
-  sweep: icon(line('M5 7h14M9.5 7V5.2A1.2 1.2 0 0 1 10.7 4h2.6a1.2 1.2 0 0 1 1.2 1.2V7M7 7l.8 11.2A2 2 0 0 0 9.8 20h4.4a2 2 0 0 0 2-1.8L17 7M10.3 10.5v6M13.7 10.5v6')),
   lock: icon('<rect x="5" y="10.5" width="14" height="9.5" rx="2.2" stroke="currentColor" stroke-width="1.6"/>' + line('M8 10.5V8a4 4 0 0 1 8 0v2.5')),
 }
 

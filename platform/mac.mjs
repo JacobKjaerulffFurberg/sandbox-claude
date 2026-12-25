@@ -84,6 +84,9 @@ export async function onlyInCloud(files) {
   return away;
 }
 
+// Marks a file as downloaded, so that macOS warns before it starts anything in it. Not every shared drive can keep the mark.
+export const markDownloaded = (file) => run('/usr/bin/xattr', ['-w', 'com.apple.quarantine', `0081;${Math.floor(Date.now() / 1000).toString(16)};Sandbox;`, file], { allowFail: true });
+
 // Takes away the lock that a person can put on a file in Finder. With it, even a clone can't be moved.
 export const unlock = (file) => spawnSync('/usr/bin/chflags', ['nouchg', file], { stdio: 'ignore' });
 

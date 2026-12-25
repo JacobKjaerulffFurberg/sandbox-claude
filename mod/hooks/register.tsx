@@ -21,6 +21,8 @@ const SETTLE = 1000 // how long the list must stand still before a button on it 
 const TELL_AGAIN = 60_000
 const MEASURE_AGAIN = 4000
 const PATIENCE = 5000 // how long a new chat may take to connect its window
+// A chat that nothing was said in yet has not taken its sandbox. Until then, that one can belong to another chat.
+const isOthers = (at: Seat | null, now: View | null) => !now?.current || (!!at && !at.hasTalked && !now.current.isMine)
 const EMPTY: View = { project: null, making: false, current: null, waiting: [] }
 
 // What to know before a yes.
@@ -37,7 +39,6 @@ const view = atom({ plugin: 'sandbox', key: 'view' } as const, null, { shape: 'v
 const note = atom({ plugin: 'sandbox', key: 'note' } as const, null, { shape: 'note-1' })
 const answering = atom({ plugin: 'sandbox', key: 'answering' } as const, {}, { shape: 'answering-1' })
 const isOn = atom({ plugin: 'sandbox', key: 'isOn' } as const, false, { shape: 'on-1' })
-const isChoosing = atom({ plugin: 'sandbox', key: 'isChoosing' } as const, false, { shape: 'choosing-1' })
 // Whether this chat works in the sandbox, and whether something was already said there.
 const seat = atom({ plugin: 'sandbox', key: 'seat' } as const, null, { shape: 'seat-1' })
 const newKind = atom({ plugin: 'sandbox', key: 'kind' } as const, 'web', { shape: 'kind-2' })
@@ -148,6 +149,8 @@ async function arrive($: EngineInterface, next: View) {
   await update($, view, () => next)
   await update($, answering, all => Object.fromEntries(Object.entries(all).filter(([id]) => after.includes(id))))
 
+  // What another chat asks for is shown there.
+  if (isOthers(await read($, seat), next)) return
   // Claude is done, and shows its work.
   if (next.current?.wantsToSend && next.current.wantsToSend !== old?.current?.wantsToSend) {
     if (!isClosedByPerson) void open($)
@@ -162,21 +165,23 @@ async function arrive($: EngineInterface, next: View) {
   const isShown = !isClosedByPerson && (await open($)).isPlaced
   const more = fresh.length > 1 ? ` and ${fresh.length - 1} more` : ''
   const what = fresh[0]?.file ? called(fresh[0]) : fresh[0]?.host
-  const text = `${fresh[0]?.kind === 'app' ? `Your app runs in the sandbox: ${what}` : `Claude in the sandbox asks for ${what}`}${more}.${isShown ? '' : ' To answer, type /sandbox'}`
+  const text = `${fresh[0]?.kind === 'app' ? `Your app runs in the sandbox: ${what}` : `Claude in the sandbox asks for ${what}`}${more}.${isShown ? '' : ' To answer, type /box'}`
   $.ui.toast(text)
   await $.ui.notify(text, { title: TITLE, key: 'request' }).catch(() => {})
 }
 
 // What went wrong and what to do, from the lines that sandbox prints.
+const WOULD_LOSE = 4 // from src/commands/remove.mjs
 const problemIn = (printed: string) =>
   /^Error: *([^]+)/m.exec(printed)?.[1]?.replace(/\s+/g, ' ').trim().slice(0, 400) ?? 'That did not work. Try again.'
 
 // Returns what it printed if it worked. If not, the panel says why.
-async function run($: EngineInterface, args: string[]) {
+async function run($: EngineInterface, args: string[], onLoss?: (why: string) => void) {
   try {
     const { exitCode, stdout, stderr } = await $.process.run([...PROGRAM, ...args], { cwd: folder, timeoutMs: 600_000 })
     if (exitCode === 0) return stdout || ' '
     if (exitCode === 130) await update($, note, () => null) // the person cancelled a window
+    else if (exitCode === WOULD_LOSE && onLoss) onLoss(problemIn(`${stderr}\n${stdout}`).replace(/ It was not deleted\..*$/, ''))
     else await say($, problemIn(`${stderr}\n${stdout}`), 'problem')
   } catch {
     await say($, 'That did not work. Try again.', 'problem')
@@ -310,16 +315,18 @@ async function showFleet($: EngineInterface) {
     }
   })().catch(() => {}).then(() => (isMeasuring = false))
 }
-const DONE = { stop: 'It is off, and its memory is free. It starts again with the next message in its chat.', remove: 'It is deleted, and its disk space is free. Your own projects did not change.', clean: 'The old versions are gone.' } as const
-async function act($: EngineInterface, kind: Exclude<Doing['kind'], 'ask'>, name: string) {
+const DONE = { stop: 'It is off, and its memory is free. It starts again with the next message in its chat.', remove: 'It is deleted, and its disk space is free. Your own projects did not change.' } as const
+async function act($: EngineInterface, kind: Exclude<Doing['kind'], 'ask'>, name: string, anyway = false) {
   const now = await read($, doing)
   if (now && now.kind !== 'ask') return // a double click
   await update($, note, () => null)
   await update($, doing, () => ({ kind, name }))
-  const worked = await run($, kind === 'clean' ? ['clean'] : [kind, name])
+  const isOwn = !!(await read($, seat))?.hasTalked && (await read($, view))?.current?.name === name && !!(await read($, view))?.current?.isMine
+  let why = ''
+  const worked = await run($, anyway ? [kind, name, '--anyway'] : [kind, name], text => (why = text))
   await measure($).catch(() => {})
-  await update($, doing, () => null)
-  if (worked) await say($, DONE[kind], 'done')
+  await update($, doing, () => (why ? { kind: 'ask', name, why } : null))
+  if (worked) await say($, `${DONE[kind]}${kind === 'remove' && isOwn ? ' This chat ends with it. To go on, type /box in a new chat.' : ''}`, 'done')
 }
 
 // This chat takes its place in the sandbox: from now on, what the person types here goes to Claude in there. It stays so
@@ -346,6 +353,17 @@ async function stand($: EngineInterface) {
   for (const step of steps.splice(0)) await step.dispose()
 }
 
+// Says which sandbox this chat wants, and returns what it gets in words. Without a wish, that is the last one of the project.
+const choose = async ($: EngineInterface, wish: string[]) => ((await run($, ['join', ...wish, `--chat=${chat}`])) ?? '').trim()
+
+// The button beside the chat. The panel is never left without news.
+async function showPanel($: EngineInterface) {
+  isClosedByPerson = false
+  await locate($)
+  follow($)
+  await open($)
+}
+
 const isFresh = async ($: EngineInterface) => (await $.session.turns()) === 0
 
 export const register: Register = on => {
@@ -354,17 +372,17 @@ export const register: Register = on => {
     await settle($)
     await locate($)
     await update($, isFleet, () => false)
-    if (await read($, isOn)) {
-      follow($)
-      void open($)
-    }
+    // An old chat that is opened again still belongs to its sandbox, also when nobody typed /box since the app started.
+    if (isSeated || (await read($, isOn))) follow($)
+    if (await read($, isOn)) void open($)
     return next(e)
   })
 
   // However late the window connects, the panel in it is never left without news.
   on('session.attach', async ($, e, next) => {
+    await settle($)
     await locate($)
-    if (await read($, isOn)) follow($)
+    if (isSeated || (await read($, isOn))) follow($)
     return next(e)
   })
 
@@ -395,11 +413,8 @@ export const register: Register = on => {
     const others = ((await read($, view))?.project?.together ?? []).map(one => one.folder).filter(one => !without.includes(one))
     const profile = await read($, newKind)
     const usual = profile === 'web' ? ((await read($, view))?.project?.usual ?? []).map(one => one.host) : []
-    const way = { folder, chat, profile, isNew: await read($, isChoosing), others, open: usual.filter(host => !without.includes(host)), drop: usual.filter(host => without.includes(host)) }
-    const onStart = async () => {
-      await update($, isChoosing, () => false)
-      await update($, seat, old => old && { ...old, hasTalked: true }, { lasts: 'transcript' })
-    }
+    const way = { folder, chat, profile, others, open: usual.filter(host => !without.includes(host)), drop: usual.filter(host => without.includes(host)) }
+    const onStart = () => update($, seat, old => old && { ...old, hasTalked: true }, { lasts: 'transcript' })
     next.signal.addEventListener('abort', hangUp) // the person pressed Stop
     return yield* talk($, e, way, problemIn, onStart)
   }).catch(async function* ($, e, next) {
@@ -430,8 +445,12 @@ export const register: Register = on => {
   // After /clear, a new chat with Claude begins, in the same sandbox.
   on('session.end', async ($, e, next) => {
     const wasSeated = isSeated
+    const before = (await read($, view))?.current
     const ended = await next(e)
-    if (wasSeated && e.reason === 'clear') await sit($)
+    if (wasSeated && e.reason === 'clear') {
+      await sit($)
+      if (before) await choose($, [before.name])
+    }
     return ended
   })
 
@@ -439,40 +458,53 @@ export const register: Register = on => {
     const at = await read($, seat)
     if (!at || e.props.hasSurvey) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
-    const asks = (await read($, view))?.waiting.length ?? 0
+    const now = await read($, view)
+    const asks = isOthers(at, now) ? 0 : (now?.waiting.length ?? 0)
     return (
       <Box flexDirection="column">
         {await next(e)}
         <Box justifyContent="space-between" alignItems="center" gap={1}>
           <Text color={asks ? 'warning' : 'success'}>{asks ? 'Claude asks you for something. See the panel' : '● This chat works in the sandbox'}</Text>
-          <Button key="panel" label="Show the sandbox panel" onPress={() => open($)}>Panel</Button>
+          <Button key="panel" label="Show the sandbox panel" onPress={() => showPanel($)}>Panel</Button>
         </Box>
       </Box>
     )
   })
 
-  on('command.run', { command: 'sandbox' }, async ($, e, next) => {
+  on('command.run', { command: 'box' }, async ($, e, next) => {
     const [word = '', name = ''] = e.args.trim().split(/\s+/)
-    if (!['', 'new', 'permissions', 'strict', 'web', 'send'].includes(word)) return next(e)
+    if (!['', 'new', 'continue', 'permissions', 'strict', 'web', 'send', 'delete'].includes(word)) {
+      // In a sandbox chat this would go to Claude in there, who knows nothing about it.
+      if (!isSeated) return next(e)
+      return { text: `There is no /box ${word}. You can type /box, or add one of these: new, strict, web, permissions, send, delete.`, isTextDisplayOnly: true }
+    }
     isClosedByPerson = false
     await update($, isFleet, () => false)
     await locate($)
     await update($, isOn, () => true)
     if (!(await show($))) return next(e) // the written instructions take over
     follow($)
+    if (word === 'delete') {
+      const now = await read($, view)
+      await showFleet($)
+      if (now?.current) await update($, doing, () => ({ kind: 'ask', name: now.current!.name }))
+      return { text: 'All your sandboxes are in the panel, each with a Delete button.', isTextDisplayOnly: true }
+    }
     // A chat that already has messages only goes to the sandbox if the person presses the button for that.
-    if (await isFresh($)) await sit($)
+    // Two words are only about a sandbox that is there already.
+    if (!['permissions', 'send'].includes(word) && (await isFresh($))) await sit($)
     if (word === 'strict' || word === 'web') await update($, newKind, () => word)
     // A chat that has already worked in a sandbox stays in that one.
-    const wantsNew = ['strict', 'web', 'new'].includes(word)
+    const wantsOther = ['strict', 'web', 'new', 'continue'].includes(word)
     const isTaken = !!(await read($, seat))?.hasTalked
-    await update($, isChoosing, () => wantsNew && !isTaken)
+    const wish = word === 'new' ? ['--new'] : word === 'continue' ? [name || '--any'] : word === 'strict' || word === 'web' ? [`--kind=${word}`] : []
+    const gets = isSeated && !isTaken ? await choose($, wish) : ''
     if (word === 'send') {
       const target = name || (await read($, view))?.current?.name
       if (target) void look($, target)
     }
-    const text = wantsNew && isTaken ? 'This chat stays in its own sandbox. For a new one, open a new chat and type the same there.'
-      : isSeated ? 'This chat works in the sandbox now. Type your task here. Claude there has a copy of your project. Name anything else it should look at or work on, such as another project, and it asks you in the panel.' : 'The sandbox panel is open. To go on with this chat in the sandbox, press Use this chat there. Or type /sandbox in a new chat.'
+    const text = wantsOther && isTaken ? 'This chat stays in its own sandbox. For another one, open a new chat and type the same there.'
+      : isSeated ? `${gets && `${gets}\n\n`}This chat works in the sandbox now. Type your task here. Claude there has a copy of your project. Name anything else it should look at or work on, such as another project, and it asks you in the panel.` : 'The sandbox panel is open. To go on with this chat in the sandbox, press Use this chat there. Or type /box in a new chat.'
     return { text, isTextDisplayOnly: true }
   })
 
@@ -481,7 +513,6 @@ export const register: Register = on => {
     const now = await read($, view)
     const said = await read($, note)
     const busy = await read($, answering)
-    const choosing = await read($, isChoosing)
     const profile = await read($, newKind)
     const at = await read($, seat)
     const plan = await read($, review)
@@ -549,7 +580,7 @@ export const register: Register = on => {
         <Box flexDirection="column" gap={1}>
           {asksToo('fleet-asks', '', close)}
           {message}
-          {drawFleet(await read($, fleet), { ui: $.ui.resolve(e), isDesktop: e.surface === 'desktop', button, here: box?.name ?? null, doing: await read($, doing), ask: name => update($, doing, () => (name ? { kind: 'ask', name } : null)), act: (kind, name) => act($, kind, name), close })}
+          {drawFleet(await read($, fleet), { ui: $.ui.resolve(e), isDesktop: e.surface === 'desktop', button, here: box?.name ?? null, doing: await read($, doing), ask: name => update($, doing, () => (name ? { kind: 'ask', name } : null)), act: (kind, name, anyway) => act($, kind, name, anyway), close })}
         </Box>
       )
       keepRing($, keys)
@@ -590,7 +621,7 @@ export const register: Register = on => {
         <Text dimColor>{profile === 'web' ? 'Claude can also download npm and Linux packages. It asks for anything else.' : 'Only Claude itself, no other websites.'}</Text>
       </Box>
     )
-    const isNew = !box || choosing
+    const isNew = !box
     // Small, in the corner: every sandbox on this computer.
     const allButton = () => {
       const words = 'All sandboxes: what is on, and the memory and disk they use'
@@ -615,11 +646,22 @@ export const register: Register = on => {
         <Box flexShrink={0}>{button(key, label, words, onPress, 'primary')}</Box>
       </Box>
     )
-    // A chat that had messages before /sandbox: in, and out again as long as nothing was said there.
+    // A chat that had messages before /box: in, and out again as long as nothing was said there.
     const chatBar =
       !at ? bar('chat', ICONS.chat, 'This chat is not in the sandbox yet.', 'Use this chat', 'Use this chat in the sandbox', () => sit($, true), TINT.claude)
       : at.wasNormal && !at.hasTalked ? bar('chat', ICONS.chat, 'Your next message goes to the sandbox.', 'Undo', 'Undo: take this chat out of the sandbox', () => stand($), TINT.claude)
       : null
+
+    // What this chat gets, before its first message, and what is not in it yet.
+    const isWaiting = !!box && !box.isMine && !!at && !at.hasTalked
+    const newer = (box?.newer ?? []).map(one => `${one.name} has ${one.commits} newer commit${one.commits === 1 ? '' : 's'}`).join(', ')
+    const by = box?.busy ? (box.busy.isTerminal ? 'an open terminal' : `another chat${box.busy.about ? `: "${box.busy.about}"` : ''}`) : ''
+    const hints = [
+      isWaiting && !by ? `Reusing this sandbox${box.used ? `, ${box.used}` : ''}. For a clean one, type /box new` : '',
+      newer ? `${newer}. ${isWaiting ? 'Your first message brings that in, if all work here was sent' : 'A new chat brings that in, or tell Claude: Merge my newest commits'}` : '',
+      by && !isWaiting && at ? `In use by ${by}. Your next message starts when that is done` : '',
+    ].filter(Boolean)
+    const hintTexts = hints.map(text => <Text key={text} dimColor wrap="wrap">{text}</Text>)
 
     const usual = isNew && profile === 'web' ? (now.project.usual ?? []) : []
     const usualWords = (one: Usual) => (without.includes(one.host) ? 'Left out' : one.inside ? `Your network, ${one.access === 'full' ? 'read and change' : 'only read'}` : one.access === 'full' ? 'Downloads and uploads, as last time' : (one.about ?? 'Open, as last time'))
@@ -664,7 +706,7 @@ export const register: Register = on => {
       <Box justifyContent="space-between" alignItems="center" gap={1}>
         <Box flexShrink={1} flexDirection="column">
           <Text bold size="heading" wrap="wrap">{project}</Text>
-          <Text dimColor size="footnote">{mine ? `${mine.title} sandbox ${short(mine.name)}` : `New ${PROFILES[profile].toLowerCase()} sandbox. It starts with your first message`}</Text>
+          <Text dimColor size="footnote">{mine ? `${mine.title} sandbox ${short(mine.name)}` : at?.hasTalked && !now.making ? 'The sandbox of this chat is gone. For another one, type /box in a new chat' : `New ${PROFILES[profile].toLowerCase()} sandbox. It starts with your first message`}</Text>
         </Box>
         <Box flexShrink={0} alignItems="center" gap={1}>
           <Box borderStyle={Svg ? 'round' : undefined} borderColor={isRunning ? TINT.open : 'promptBorder'} paddingX={1} paddingY={0} backgroundColor={Svg && isRunning ? `${TINT.open}1f` : undefined}>
@@ -692,8 +734,11 @@ export const register: Register = on => {
         </Button>
       )
     }
-    const bars = (chatBar || commits > 0) && (
+    const busyBar = isWaiting && by ? bar('new', ICONS.chat, `This sandbox is in use by ${by}. Wait for it, or make a new one? To wait, just type your task: it starts when the other one is done.`, 'New sandbox', 'New sandbox for this chat, instead of waiting', () => choose($, ['--new']), TINT.claude) : null
+    const bars = (chatBar || busyBar || commits > 0 || hints.length > 0) && (
       <Box flexDirection="column" gap={1}>
+        {busyBar}
+        {hintTexts}
         {chatBar}
         {mine && commits > 0 && sendCard(mine.name)}
       </Box>

@@ -7,15 +7,17 @@ import { spawn } from 'node:child_process';
 import { ui } from '../ui.mjs';
 import * as sbx from '../sbx.mjs';
 import { tool } from '../config.mjs';
-import { projectRoots, rank, readyBox, runningNames } from '../pick.mjs';
-import { loadState, saveSandbox, updateState } from '../state.mjs';
+import { atWork, boxToOpen, endTurn, projectRoots, readyBox, sandboxFor, shortName, takeTurn, taskWords, usedFor } from '../pick.mjs';
+import { findSandbox, loadState, saveSandbox, updateState } from '../state.mjs';
 import { clean, cleanBlock, plural } from '../text.mjs';
 import { UserError, notGit } from '../errors.mjs';
 import { onStop } from '../stop.mjs';
 import { getProfile } from '../profiles.mjs';
-import { createSandbox, teachClaude } from './create.mjs';
+import { createSandbox, leftOut, teachClaude } from './create.mjs';
 import { forgetSites, giveProject, openAgain, refreshFiles } from './permissions.mjs';
-import { rememberTogether } from '../projects.mjs';
+import { keepLater } from '../images.mjs';
+import { catchUp, newerCommits, projectsOf, rememberTogether } from '../projects.mjs';
+import { unsentWork } from '../work.mjs';
 import { refresh } from './terminal.mjs';
 
 const CHAT = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -98,45 +100,104 @@ async function readInput() {
   }
 }
 
-// The sandbox of this chat. A new chat goes on in the sandbox that the project has, or gets a new one.
-async function boxFor(folder, options, emit) {
-  const { chats = {}, sandboxes } = loadState();
-  const mine = chats[options.chat];
-  if (mine) {
-    const exists = sandboxes[mine] && (await sbx.list()).some((s) => s.name === mine);
-    if (!exists) throw new UserError('The sandbox of this chat was deleted.', { next: 'Open a new chat, and type /sandbox there.' });
-    return mine;
-  }
+// A new chat says which sandbox it wants, and hears what it gets: "--new", "--kind strict" for one of that kind, or a name.
+// Without any, it is the last one of the project. The chat only takes it with its first message.
+export async function join(args, options) {
+  const { chat } = options;
+  if (!CHAT.test(chat || '')) throw new UserError('--chat needs the id of a chat.', { code: 2 });
+  const wish = options.new ? { isNew: true } : args[0] ? { name: findSandbox(args[0]) } : options.kind ? { kind: getProfile(options.kind).name } : null;
+  if (wish?.name) await boxToOpen(wish.name);
+  if (wish || options.any) updateState((s) => void (s.wishes = { ...s.wishes, [chat]: wish ?? {} }));
+  const roots = await projectRoots(process.cwd());
+  const next = sandboxFor(chat, roots, await sbx.list());
+  if (!next) return ui.line(roots.length ? 'This chat gets a new sandbox.' : '');
+  const { name, box, busy } = next;
+  if (busy) return ui.line(`Sandbox ${shortName(name)} is in use by ${atWork(busy)}. Wait for it: just type your task, and it starts when the other one is done. Or press New sandbox in the panel.`);
+  ui.line(`Reusing sandbox ${shortName(name)}, ${usedFor(box)}. For a clean one, type /box new`);
+}
+
+const howMany = (n) => (n === 1 ? 'newest commit' : `${n} newest commits`);
+// What a chat should know about a sandbox that was used before, after the person's newest commits came in.
+async function reuse(name, folder, box) {
+  const used = usedFor(box);
+  const work = await unsentWork(name, box).catch(() => null);
   const roots = await projectRoots(folder);
-  if (!roots.length) throw notGit('sandbox terminal ~/code/my-app');
-  const all = new Set((await sbx.list()).map((s) => s.name));
-  const [last] = options.new ? [] : rank(sandboxes, await runningNames(), roots).filter((s) => all.has(s.name));
-  let name = last?.name;
-  if (!name) {
-    emit({ is: 'busy', text: 'Making the sandbox. This takes about 10 seconds' });
-    let repoPath;
-    let left;
-    ({ name, repoPath, leftOut: left } = await createSandbox(folder, { profileName: options.profile, quiet: true, isQuick: true }));
-    // The other projects that belong to it, as the person saw them in the panel.
-    const others = options.with || [];
-    if (others.length) emit({ is: 'busy', text: `Copying ${others.map((other) => clean(path.basename(other))).join(' and ')} too` });
-    else rememberTogether(repoPath, []);
-    const added = await Promise.allSettled(others.map((other) => giveProject(name, other)));
-    added.forEach((one, i) => one.status === 'rejected' && emit({ is: 'busy', text: `${clean(path.basename(others[i]))} could not be added: ${clean(one.reason.message)}` }));
-    // The websites and servers of the last time, as the person saw them in the panel too.
-    if (options.drop?.length) forgetSites(repoPath, options.drop);
-    if (options.open?.length) {
-      emit({ is: 'busy', text: `Opening ${plural(options.open.length, 'website')} of last time` });
-      for (const { host, why } of await openAgain(name, options.open)) left.push(`${host} is not open, as it was last time: ${clean(why)} Claude asks for it when it needs it.`);
+  const said = [];
+  const left = [];
+  for (const { as, repoName, repoPath } of projectsOf(box)) {
+    const mine = work?.projects.find((p) => p.as === as);
+    const isClean = mine && !(mine.ahead + mine.dirty + mine.stash);
+    try {
+      const { repo, count, isMoved, isSame } = await catchUp(name, as, { folder: !as && roots.includes(repoPath) ? roots[0] : null, canMove: isClean });
+      if (isMoved) said.push(count ? `It has your ${howMany(count)} of ${clean(repoName)} now.` : `It has ${clean(repoName)} as it is on ${clean(repo.branch)} now.`);
+      if (mine?.ahead) said.push(`It still has ${plural(mine.ahead, 'commit')} in ${clean(repoName)} that you did not send.`);
+      else if (mine && !isClean) said.push(`It still has work in ${clean(repoName)} that is not committed.`);
+      if (!isMoved && !isSame) said.push(getProfile(box.profile).history === 'none' ? `So your ${count ? howMany(count) : 'newest code'} of ${clean(repoName)} did not come in. Send that work first, or type \`/box new\` in a new chat.` : `So ${clean(repoName)} did not change. To bring in your ${count ? howMany(count) : 'newest code'}, tell Claude: Merge computer/${clean(repo.branch)}`);
+      left.push(...leftOut(repo));
+    } catch (error) {
+      said.push(`Your newest commits of ${clean(repoName)} could not be brought in: ${clean(error.message)}`);
     }
-    const box = readyBox(name);
-    if (others.length) await teachClaude(name, box, getProfile(box.profile)); // so it knows all of them
-    saveSandbox(name, { taughtAt: Date.now() });
-    if (left.length) emit({ is: 'block' }, { is: 'text', text: `${left.join('\n\n')}\n\n` });
   }
+  return [[`Reusing sandbox ${shortName(name)}, ${used}.`, ...said].join(' '), ...left];
+}
+// The same, in a terminal.
+export const reuseInTerminal = async (name, folder) => (await reuse(name, folder, loadState().sandboxes[name])).map((text) => text.replaceAll('`', '"'));
+
+// The sandbox for this message. A chat keeps the one it has. A new chat goes on in the last one of the project, with the
+// newest commits, so that what is installed and open there stays. Never while somebody else is at work in it: then it waits,
+// until that is done or the person asks for a new one.
+async function boxFor(folder, options, text, emit) {
+  const { chat } = options;
+  const about = taskWords(text);
+  const owned = (loadState().chats ?? {})[chat];
+  const roots = await projectRoots(folder);
+  if (!owned && !roots.length) throw notGit('sandbox terminal ~/code/my-app');
+  for (let isWaiting = false; ; await new Promise((r) => setTimeout(r, 1000))) {
+    const next = sandboxFor(chat, roots, await sbx.list());
+    if (owned && !next?.isMine) throw new UserError('The sandbox of this chat was deleted.', { next: 'Open a new chat, and type /box there.' });
+    if (!next) break;
+    const { name, box, isMine, busy } = next;
+    if (!busy && takeTurn(name, chat, about)) {
+      if (isMine) return name;
+      updateState((s) => {
+        s.chats = { ...s.chats, [chat]: name };
+        delete s.wishes?.[chat];
+      });
+      emit({ is: 'busy', text: `Opening sandbox ${shortName(name)}` });
+      const said = await reuse(name, folder, box);
+      saveSandbox(name, { about });
+      emit({ is: 'block' }, { is: 'text', text: `${said.join('\n\n')}\n\n` });
+      return name;
+    }
+    if (busy && !isWaiting) {
+      isWaiting = true;
+      emit({ is: 'block' }, { is: 'text', text: `Sandbox ${shortName(name)} is in use by ${atWork(busy)}. Your message starts when that is done.${isMine ? '' : " Don't want to wait? Press **New sandbox** in the panel."}\n\n` });
+    }
+  }
+  emit({ is: 'busy', text: 'Making the sandbox. This takes about 10 seconds' });
+  const { name, repoPath, leftOut: left } = await createSandbox(folder, { profileName: options.profile, quiet: true, isQuick: true });
   updateState((s) => {
-    s.chats = { ...s.chats, [options.chat]: name };
+    s.chats = { ...s.chats, [chat]: name }; // right away, so that a message that is stopped halfway doesn't leave it behind
+    delete s.wishes?.[chat];
   });
+  takeTurn(name, chat, about);
+  saveSandbox(name, { about });
+  // The other projects that belong to it, as the person saw them in the panel.
+  const others = options.with || [];
+  if (others.length) emit({ is: 'busy', text: `Copying ${others.map((other) => clean(path.basename(other))).join(' and ')} too` });
+  else rememberTogether(repoPath, []);
+  const added = await Promise.allSettled(others.map((other) => giveProject(name, other)));
+  added.forEach((one, i) => one.status === 'rejected' && emit({ is: 'busy', text: `${clean(path.basename(others[i]))} could not be added: ${clean(one.reason.message)}` }));
+  // The websites and servers of the last time, as the person saw them in the panel too.
+  if (options.drop?.length) forgetSites(repoPath, options.drop);
+  if (options.open?.length) {
+    emit({ is: 'busy', text: `Opening ${plural(options.open.length, 'website')} of last time` });
+    for (const { host, why } of await openAgain(name, options.open)) left.push(`${host} is not open, as it was last time: ${clean(why)} Claude asks for it when it needs it.`);
+  }
+  const box = readyBox(name);
+  if (others.length) await teachClaude(name, box, getProfile(box.profile)); // so it knows all of them
+  saveSandbox(name, { taughtAt: Date.now() });
+  if (left.length) emit({ is: 'block' }, { is: 'text', text: `${left.join('\n\n')}\n\n` });
   return name;
 }
 
@@ -145,13 +206,23 @@ export async function talk(args, options) {
   const emit = (...events) => events.forEach((event) => process.stdout.write(`${JSON.stringify(event)}\n`));
   ui.useStderr();
   const content = await readInput();
-  const name = await boxFor(path.resolve(args[0] || '.'), options, emit);
+  const name = await boxFor(path.resolve(args[0] || '.'), options, content.findLast((c) => c.type === 'text')?.text, emit);
+  try {
+    await answer(name, content, options, emit);
+  } finally {
+    endTurn(name);
+  }
+}
+
+async function answer(name, content, options, emit) {
   const box = readyBox(name);
   // Today's rules and answers, now and then: a sandbox can be older than this program.
   if (!(Date.now() - box.taughtAt < 10 * 60000)) {
     await refresh(name, box);
     saveSandbox(name, { taughtAt: Date.now() });
   } else await refreshFiles(name);
+  // What the person committed since then is there for Claude, but it only comes in when they say so.
+  for (const project of projectsOf(readyBox(name))) if (await newerCommits(project)) await catchUp(name, project.as).catch(() => {});
   saveSandbox(name, { openedAt: new Date().toISOString() });
   emit({ is: 'in', name });
 
@@ -180,5 +251,6 @@ export async function talk(args, options) {
   }
   finished();
   saveSandbox(name, { talkedAt: new Date().toISOString() }); // the panel looks for new work right away
+  keepLater(name);
   if (!ended) throw new UserError(`Claude in the sandbox stopped. ${clean(said.trim().split('\n').at(-1)).slice(0, 300)}`, { next: 'Send your message again.' });
 }

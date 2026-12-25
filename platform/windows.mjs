@@ -120,6 +120,8 @@ export async function routerAddress() {
 }
 
 export const onlyInCloud = async () => [];
+// Marks a file as downloaded, so that Windows warns before it starts anything in it. Not every drive can keep the mark.
+export const markDownloaded = (file) => fs.promises.writeFile(`${file}:Zone.Identifier`, '[ZoneTransfer]\r\nZoneId=3\r\n').catch(() => {});
 export const unlock = () => {};
 
 // A second name for the same file on the disk, so nothing is copied. Windows can do that for files, not for folders. The

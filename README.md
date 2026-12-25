@@ -6,7 +6,7 @@ Let Claude Code work on your projects without asking for permission at every ste
 
 **You need** a Mac with an Apple chip or a Windows 11 PC, Claude Code with a Claude plan, a project in Git, and a free Docker account.
 
-**Start:** paste this in Claude Code. When it is done, open a new chat about your project and type `/sandbox`.
+**Start:** paste this in Claude Code. When it is done, open a new chat about your project and type `/box`.
 
 > Set up the sandbox from https://github.com/JacobKjaerulffFurberg/sandbox-claude on this computer. Clone it, read SETUP.md, and follow it.
 
@@ -71,7 +71,7 @@ To update, run `git pull` and then `./install.sh` (on Windows `install.ps1`, as 
 Open a new Claude chat about your project and type:
 
 ```
-/sandbox
+/box
 ```
 
 That is all. This chat now works in the sandbox. Type your task, as in any other chat. The first message starts the sandbox, which takes about ten seconds.
@@ -83,7 +83,7 @@ A panel opens beside the chat, and stays up to date:
 - **Review and send** shows up when there is new work.
 - **−** and **+** zoom the map out and in.
 
-You can start to work at once: web search is on, and so are npm and Linux packages. For anything else, such as Python or Java packages, Claude asks. For no websites at all, switch **Basic downloads** off before your first message, or type `/sandbox strict`.
+You can start to work at once: web search is on, and so are npm and Linux packages. For anything else, such as Python or Java packages, Claude asks. For no websites at all, switch **Basic downloads** off before your first message, or type `/box strict`.
 
 You don't set anything up in advance. Just say it:
 
@@ -103,9 +103,15 @@ Claude finds the projects by name beside your project, asks for them, and change
 
 A project must use Git, and only what is committed in it comes along.
 
-If the project already has a sandbox, the chat goes on in that one. For a new one, open a new chat and type `/sandbox new`. To see or delete your sandboxes, type `sandbox` in a terminal. In VS Code or a terminal, the panel is a list.
+**Next time, just type `/box` again.** A new chat goes on in the sandbox that your project has, so what is installed and allowed there stays. It says what the sandbox was used for last, and brings in your newest commits.
 
-In a chat that already has messages, `/sandbox` only opens the panel. Press **Use this chat** to go on in the sandbox. Claude there doesn't know what you talked about before.
+- **Work in there that you did not send?** It stays, and your new commits wait. To bring them in, tell Claude: `Merge my newest commits`.
+- **Another chat is at work in it?** Your message waits until that is done, or you press **New sandbox** in the panel.
+- **Want a clean one?** Type `/box new`. Do that too when something in the old one can't be trusted any more.
+
+To delete one, type `/box delete`, or press **All** in the panel. In a terminal, type `sandbox`. In VS Code or a terminal, the panel is a list.
+
+In a chat that already has messages, `/box` only opens the panel. Press **Use this chat** to go on in the sandbox. Claude there doesn't know what you talked about before.
 
 **No project at hand?** [example/](example/) has two small ones that belong together, a page in Python and an API in Go. In our test, the app was running 51 seconds after the first message.
 
@@ -117,7 +123,7 @@ Go to a project folder and run:
 sandbox terminal
 ```
 
-Type `/exit` to leave. A short menu then lets you send the work, open a blocked website, go back to the same chat, or delete the sandbox. The next day, run the same command and press Enter to go on. For npm, Linux packages and web search, use `sandbox terminal --profile web`.
+Type `/exit` to leave. A short menu then lets you send the work, open a blocked website, go back to the same chat, or delete the sandbox. The next day, run the same command and press Enter to go on. It starts with the same things as `/box`. For no websites at all, use `sandbox terminal --profile strict`.
 
 If Claude ever says that you are not logged in, also in the chat: run `sandbox terminal` in your project folder, and type `/login` there. Later sandboxes are then signed in too.
 
@@ -146,8 +152,9 @@ Yours is not in the list? It will probably work: the sandbox only makes Docker w
 
 - **You allow the websites it downloads from**, such as Docker Hub and NuGet. Containers and builds can reach what you allowed, and nothing else.
 - **Your `.env` is not in there.** Claude makes one with test values if a compose file needs it. An app that can't start without real passwords needs settings for local use.
-- **Space:** images are downloaded for each sandbox, and take the room they need on your disk, up to 60 GB per sandbox. It comes back when you delete the sandbox, not when Claude deletes an image. To choose another limit, set `DOCKER_SANDBOXES_DOCKER_SIZE`, for example to `100g`, before you make a sandbox.
-- **See it and clean up:** press **All** in the panel. It shows every sandbox, whether it is on, and its memory and disk. You can turn one off or delete it there.
+- **Downloaded once:** the images that a project downloaded are kept on your computer for its next sandbox, for up to 30 days and 30 GB. Docker still asks the server for the newest version. To remove them: `sandbox clean --images`.
+- **Space:** in each sandbox, images take the room they need on your disk, up to 60 GB per sandbox. It comes back when you delete the sandbox, not when Claude deletes an image. To choose another limit, set `DOCKER_SANDBOXES_DOCKER_SIZE`, for example to `100g`, before you make a sandbox.
+- **See it:** press **All** in the panel. It shows every sandbox, whether it is on, and its memory and disk. You can turn one off or delete it there. If it has work that you did not send, it says what, and asks once more. Old versions of Docker's Linux, about 1.5 GB each, are removed by themselves when no sandbox uses them.
 - **Memory:** a sandbox uses what its programs need, up to half of your computer's memory. All of it comes back when the sandbox stops, about 30 seconds after the last use.
 - **Images for Intel processors** work on a Mac with an Apple chip too, but slower. Claude adds what is needed for that. Heavy ones, such as SQL Server, may not run.
 
@@ -209,7 +216,7 @@ If you see a message about `sbx policy approval`, don't use it. It skips the che
 | `sandbox block NAME WEBSITE` | Close it again |
 | `sandbox give NAME FILE` | Let a sandbox read a file or folder. With `--project`, give it a copy of another project |
 | `sandbox stop NAME` | Turn a sandbox off now, to free its memory |
-| `sandbox clean` | Remove old versions of Docker's Linux for Claude, that no sandbox uses |
+| `sandbox clean` | Remove old versions of Docker's Linux for Claude, that no sandbox uses. This also happens by itself. With `--images`, also the kept Docker images |
 | `sandbox remove NAME` | Delete a sandbox. Asks first, and warns about unsent work |
 | `sandbox doctor` | Test that the isolation works, in about half a minute |
 | `sandbox uninstall` | Remove the tool. Keeps your sandboxes |
@@ -220,8 +227,8 @@ If you see a message about `sbx policy approval`, don't use it. It skips the che
 
 | | strict | web |
 |---|---|---|
-| In a chat | `/sandbox strict`, or switch **Basic downloads** off | `/sandbox` |
-| In a terminal | `sandbox terminal` | `sandbox terminal --profile web` |
+| In a chat | `/box strict`, or switch **Basic downloads** off | `/box` |
+| In a terminal | `sandbox terminal --profile strict` | `sandbox terminal` |
 | Websites | Claude only | Claude, npm, Linux packages |
 | Uploads to those sites | | Blocked |
 | Web search | Off | On |
@@ -235,12 +242,12 @@ If you see a message about `sbx policy approval`, don't use it. It skips the che
 - **What stays out:** keys, passwords and what browsers keep can't be given. In a folder, files that look like that are left out, with `.git`. Your home folder comes without `Library` (on Windows `AppData`) and hidden folders. Claude can ask for one of those by name.
 - **Nothing is copied.** Claude reads the file or folder itself, read-only, so size doesn't matter and later changes show within seconds. That goes for shared and network drives too. Click the switch to take something back.
 - **Shared drives:** is the drive or your VPN off? The panel says so, and the folder comes back with your next message after it is on again. To eject a USB drive, take the folder back first. Choose a small folder: Claude can read everything in it, and what you put in there later too, also a file with a password.
-- **Files for a shared folder:** ask for it, for example `Put the report in /Volumes/team/reports`. You allow that folder once. Claude can then add new files, but never change or delete one.
+- **Files for a shared folder:** ask for it, for example `Put the report in /Volumes/team/reports`. You allow that folder once. Claude can then add new documents, data and pictures, but never change or delete a file. It can't add anything to a Git project, or files that can run, such as scripts. Your computer treats them as downloaded files.
 - **Uncommitted work inside the sandbox is never sent.** Ask Claude to commit it.
-- **Website blocked?** Answer in the `/sandbox` panel. Allow it only if you know the website and why Claude needs it.
+- **Website blocked?** Answer in the `/box` panel. Allow it only if you know the website and why Claude needs it.
 - **Claude did not go on?** It waits nine minutes for an answer. After that, type `Try again` in its chat.
 - **"This folder is not a Git project"?** Ask Claude: `Turn this folder into a Git project, with a first commit`.
-- **Claude Code has its own `/sandbox` command.** With this tool installed, `/sandbox` opens the panel. In a terminal, the built-in one is still in the list that shows up while you type.
+- **`/sandbox` opens something else?** That is a command of Claude itself, with its own settings. This tool is `/box`.
 - **A normal chat again?** Open a new one. A chat that worked in the sandbox stays there, also after a restart. `/clear` starts over in the same sandbox.
 - **MCP servers don't work?** They are turned off in every sandbox, because they can lead to your browser and other apps.
 - **Accessibility:** every status is a word, never only a colour. The commands have no spinners or arrow-key menus, and every button in the panel has a full name for a screen reader. `--plain` or `NO_COLOR=1` turns colour off.

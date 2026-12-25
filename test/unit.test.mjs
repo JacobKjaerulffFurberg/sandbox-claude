@@ -17,7 +17,7 @@ const { clean, cleanBlock, wrap, closest, ago } = await import('../src/text.mjs'
 const { NAME, newName, slug, stagingPath, saveSandbox, loadState, findSandbox, forgetSandbox, updateState } = await import('../src/state.mjs');
 const { parseHost, getProfile, DEFAULT_PROFILES } = await import('../src/profiles.mjs');
 const { stripCredentials, branchProblem, serverPage } = await import('../src/git.mjs');
-const { canHideCode, holdsLogin, mayHoldLogin, riskOf, looksSecret } = await import('../src/risky.mjs');
+const { canHideCode, holdsKey, holdsLogin, mayHoldLogin, riskOf, looksSecret } = await import('../src/risky.mjs');
 const { guide, managedSettings, ACCOUNT_TOOLS, APP_TOOLS } = await import('../src/managed.mjs');
 const { findProject, inspectRepo, rememberTogether, usedTogether } = await import('../src/projects.mjs');
 const { describeApp, portsIn } = await import('../src/apps.mjs');
@@ -32,7 +32,7 @@ const { reader, stepOf } = await import('../src/commands/talk.mjs');
 const { forgetSites, typedPath, usualSites } = await import('../src/commands/permissions.mjs');
 const { plan } = await import('../src/commands/setup.mjs');
 const { hasChanged, isStuck } = await import('../src/attach.mjs');
-const { isPlainName, whyNotAdd } = await import('../src/adding.mjs');
+const { canStart, isPlainName, whyNotAdd } = await import('../src/adding.mjs');
 const { askedPath, canTakeBack, kindOf, describe, giveIn, isPrivate, lookUp, takeAllBack, takeBack, warningFor, whyNot } = await import('../src/files.mjs');
 const { paths } = await import('../src/paths.mjs');
 const { forgetName, launcherPath, withRealName } = await import('../src/self.mjs');
@@ -152,12 +152,70 @@ test('risky and secret-looking files are recognised', () => {
     'build/azure-pipelines.yml', 'pipelines/deploy.yml', '.gitlab/ci/build.yml', 'ci/Jenkinsfile', 'webpack.config.js', 'web/angular.json', 'Directory.Build.rsp', '.config/dotnet-tools.json', 'main.tf', 'helm/api/values.yaml', 'src/Properties/launchSettings.json']) assert.ok(riskOf(f), f);
   for (const f of ['src/index.js', 'README.md', 'docs/package.json.md', 'makefile.txt', 'src/app/pipeline.service.ts', 'src/config.ts', 'src/city/list.json']) assert.equal(riskOf(f), null, f);
   assert.ok(canHideCode('src/pay.js') && canHideCode('tool') && !canHideCode('art/hero.PNG'));
-  for (const f of ['.env', 'api/.env.production', 'key.pem', 'id_ed25519', 'secrets.yaml', 'latest.pem', 'my-test.pem', 'example.key', '.vault-token', '.pypirc', '.m2/settings.xml', 'credentials.tfrc.json', 'prod.tfvars', '.zsh_history', 'latest.env/.env']) assert.ok(looksSecret(f), f);
-  for (const f of ['.env.example', '.env.sample', 'src/env.ts', 'keyboard.js', 'secrets.example.json', 'settings.xml', 'example.tfvars']) assert.ok(!looksSecret(f), f);
+  for (const f of ['.env', 'api/.env.production', 'key.pem', 'id_ed25519', 'secrets.yaml', 'latest.pem', 'my-test.pem', 'example.key', '.vault-token', '.pypirc', '.m2/settings.xml', 'credentials.tfrc.json', 'prod.tfvars', '.zsh_history', 'latest.env/.env', 'prod.env', '.env-prod', '.envrc', '.dev.vars', 'id_ed25519_work', 'id_rsa.bak', 'id_ed25519_sk', 'passwords.txt', 'My passwords.xlsx', 'secrets-prod.yaml', 'token.txt', 'kubeconfig', 'x/shop-firebase-adminsdk-ab.json', '1password-export.csv']) assert.ok(looksSecret(f), f);
+  for (const f of ['.env.example', '.env.sample', 'src/env.ts', 'keyboard.js', 'secrets.example.json', 'settings.xml', 'example.tfvars', 'prod.example.env', 'id_ed25519.pub', 'id_ed25519_work.pub', 'design/tokens.json', 'password-reset.md', 'src/secrets.ts', 'environment.ts']) assert.ok(!looksSecret(f), f);
   // Settings that may or may not hold a sign-in: what is in them decides.
-  for (const f of ['.npmrc', 'web/NuGet.Config', 'src/appsettings.Development.json', 'gradle.properties']) assert.ok(mayHoldLogin(f), f);
+  for (const f of ['.npmrc', 'web/NuGet.Config', 'src/appsettings.Development.json', 'gradle.properties', 'local.settings.json', 'src/main/resources/application-prod.yml', 'config/database.yml']) assert.ok(mayHoldLogin(f), f);
   for (const text of ['//npm.acme.com/:_authToken=npm_abc123', '<add key="ClearTextPassword" value="hunter22" />', '"Default": "Server=db;User Id=sa;Password=Str0ng!"', '"ApiKey": "abcd1234"', 'index-url = https://me:s3cret@pypi.acme.com/simple']) assert.ok(holdsLogin(text), text);
   for (const text of ['registry=https://registry.npmjs.org/', '//npm.acme.com/:_authToken=${NPM_TOKEN}', '<add key="ClearTextPassword" value="%NUGET_PASSWORD%" />', '<add key="nuget.org" value="https://api.nuget.org/v3/index.json" />', '"Password": ""', '"UseToken": true', '"Url": "http://localhost:5000/a@b"']) assert.ok(!holdsLogin(text), text);
+});
+
+test('a key is recognised by what is in the file, whatever its name', async () => {
+  const body = 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ';
+  const key = (kind) => `-----BEGIN ${kind}PRIVATE KEY-----`;
+  // Put together here, so that this file holds none itself.
+  const keys = [`${key('OPENSSH ')}\n${body}`, `${key('RSA ')}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\n${body}`, `{"private_key": "${key('')}\\n${body}"}`, `x=${'ghp'}_${'a1B2'.repeat(9)}`, `aws_secret_access_key = ${'abcd/123'.repeat(5)}`];
+  for (const text of keys) assert.ok(holdsKey(text), text);
+  for (const text of [`${key('')}...`, `if (line === '${key('RSA ')}') return`, 'ghp_example', `aws_secret_access_key = ${'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'}`, 'password = getPassword()']) assert.ok(!holdsKey(text), text);
+  const folder = path.join(fs.realpathSync.native(temp), 'hidden key');
+  fs.mkdirSync(path.join(folder, 'sub'), { recursive: true });
+  fs.writeFileSync(path.join(folder, 'sub', 'notes.txt'), keys[0]);
+  fs.writeFileSync(path.join(folder, 'plan.txt'), 'hello');
+  assert.match(whyNot(path.join(folder, 'sub', 'notes.txt')), /password or a key/);
+  assert.equal(whyNot(path.join(folder, 'plan.txt')), null);
+  const name = 'keys-ab23';
+  fs.mkdirSync(path.join(stagingPath(name), '.git'), { recursive: true });
+  const gave = await giveIn(name, { repoPath: folder }, folder);
+  assert.deepEqual([gave.count, gave.left.map((l) => l.files.join())], [1, [path.join('sub', 'notes.txt')]]);
+});
+
+test('only image parts that are what they say are kept, and the oldest go first', async () => {
+  const { readParts, tidy } = await import('../src/images.mjs');
+  const { paths } = await import('../src/paths.mjs');
+  const { createHash } = await import('node:crypto');
+  fs.mkdirSync(paths.images, { recursive: true });
+  const nameOf = (text) => createHash('sha256').update(text).digest('hex');
+  const part = (text, name = nameOf(text)) => Buffer.from(`${name}${String(text.length).padStart(16, '0')}${text}`);
+  const pieces = (buffer, size) => Array.from({ length: Math.ceil(buffer.length / size) }, (_, i) => buffer.subarray(i * size, (i + 1) * size));
+  const here = () => fs.readdirSync(paths.images).sort();
+  const all = ['one', '', 'three'.repeat(50)];
+  assert.deepEqual(await readParts(pieces(Buffer.concat(all.map((t) => part(t))), 7), all.map(nameOf)), all.map(nameOf));
+  assert.deepEqual(here(), all.map(nameOf).sort());
+  await assert.rejects(readParts([part('bad', nameOf('good'))], [nameOf('good')]), /not what its name says/);
+  await assert.rejects(readParts([part('more')], [nameOf('other')]), /not a part that was asked for/);
+  await assert.rejects(readParts([part('../../../x', '../'.padEnd(64, 'a'))], [nameOf('x')]), /not a part/);
+  await assert.rejects(readParts([part('too big')], [nameOf('too big')], 3), /not a part/);
+  assert.deepEqual(await readParts([part('half').subarray(0, 82)], [nameOf('half')]), []);
+  assert.deepEqual(here(), all.map(nameOf).sort());
+  const old = new Date(Date.now() - 3600000);
+  fs.utimesSync(path.join(paths.images, nameOf('one')), old, old);
+  tidy(250);
+  assert.deepEqual(here(), [nameOf(all[1]), nameOf(all[2])].sort());
+});
+
+test('a new commit in the own project is seen, and one on another branch is not', async () => {
+  const { newerCommits } = await import('../src/projects.mjs');
+  const { gitText } = await import('../src/git.mjs');
+  const repo = fs.mkdtempSync(path.join(fs.realpathSync.native(temp), 'newer-'));
+  const g = (...args) => gitText(repo, ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', ...args]);
+  await g('init', '-q', '-b', 'main');
+  await g('commit', '-q', '--allow-empty', '-m', 'one');
+  const baseCommit = await g('rev-parse', 'HEAD');
+  await g('switch', '-q', '-c', 'other');
+  await g('commit', '-q', '--allow-empty', '-m', 'two');
+  assert.equal(await newerCommits({ repoPath: repo, baseBranch: 'main', baseCommit }), 0);
+  await g('branch', '-f', 'main', 'other');
+  assert.equal(await newerCommits({ repoPath: `${repo}/.`, baseBranch: 'main', baseCommit }), 1);
 });
 
 test('managed settings: quiet inside the VM, no tools on the real computer', () => {
@@ -578,6 +636,12 @@ test('files can only be added where that starts nothing, under a plain name', ()
   for (const folder of ['', '..', '.config', 'Library/LaunchAgents', 'AppData/Roaming/x', '.ssh', 'code/app/.git/hooks']) assert.ok(whyNotAdd(path.join(home, folder)), folder);
   for (const folder of ['Desktop', 'code/reports']) assert.equal(whyNotAdd(path.join(home, folder)), null, folder);
   if (process.platform !== 'win32') for (const folder of ['/etc', '/usr/local/lib', '/Applications']) assert.ok(whyNotAdd(folder), folder);
+  const project = path.join(fs.realpathSync.native(temp), 'a project');
+  fs.mkdirSync(path.join(project, '.git'), { recursive: true });
+  fs.mkdirSync(path.join(project, 'docs'));
+  for (const folder of [project, path.join(project, 'docs')]) assert.match(whyNotAdd(folder), /Git project/);
+  for (const name of ['conftest.py', 'package.json', 'pac\u212aage.json', 'package.j\u017fon', 'CLAUDE.md', 'claude.MD', 'Makefile', 'run.terminal', 'x.command', 'x.pkg', 'a.EXE', 'macro.xlsm', 'link.webloc', 'tool.jar']) assert.ok(canStart(name), name);
+  for (const name of ['report.pdf', 'data.csv', 'notes.md', 'numbers.xlsx', 'plot.svg', 'export.json', 'film.mp4', 'all.zip']) assert.ok(!canStart(name), name);
   for (const name of ['report.pdf', 'Skærm 1.png', 'a-b_c (2).txt']) assert.ok(isPlainName(name), name);
   for (const name of ['../x', 'a/b', 'a\\b', '.zshrc', 'con.txt', 'x:y', 'a\nb', 'x.', 'desktop.ini', 'a\u202eb', '..']) assert.ok(!isPlainName(name), name);
 });
@@ -620,15 +684,34 @@ test('what Claude does in the sandbox comes out as clean text', () => {
   assert.deepEqual(stepOf('SomethingNew', null, '/w'), ['step', 'SomethingNew']);
 });
 
-test('a chat shows its own sandbox, whatever else the project has', async () => {
-  const [one, two] = ['chat-aa23', 'chat-bb23'];
+test('a chat keeps its sandbox, and a new one reuses the last one that nobody is using', async () => {
+  const { busyWith, endTurn, sandboxFor, takeTurn, taskWords } = await import('../src/pick.mjs');
+  const [one, two, tight] = ['chat-aa23', 'chat-bb23', 'chat-cc23'];
   const root = '/code/chats';
-  for (const [name, openedAt] of [[one, '2026-01-01T00:00:00Z'], [two, '2026-01-02T00:00:00Z']]) saveSandbox(name, { status: 'ready', repoPath: root, profile: 'strict', openedAt, createdAt: openedAt });
+  for (const [name, openedAt, profile] of [[one, '2026-01-01T00:00:00Z', 'web'], [two, '2026-01-02T00:00:00Z', 'web'], [tight, '2025-01-01T00:00:00Z', 'strict']]) saveSandbox(name, { status: 'ready', repoPath: root, profile, openedAt, createdAt: openedAt, about: 'Add gift cards' });
+  const wish = (chat, value) => updateState((s) => (s.wishes = { ...s.wishes, [chat]: value }));
   updateState((s) => (s.chats = { mine: one }));
-  const list = [one, two].map((name) => ({ name, status: 'stopped' }));
-  assert.equal((await snapshot([root], list, {}, 'mine')).current.name, one);
-  assert.equal((await snapshot([root], list, {}, 'other')).current.name, two);
-  [one, two].forEach(forgetSandbox);
+  const list = [one, two, tight].map((name) => ({ name, status: 'stopped' }));
+  const gets = (chat) => sandboxFor(chat, [root], list)?.name ?? null;
+  assert.deepEqual([gets('mine'), gets('other')], [one, two]);
+  wish('a', { isNew: true });
+  wish('b', { kind: 'strict' });
+  wish('c', { name: one });
+  assert.deepEqual([gets('a'), gets('b'), gets('c'), sandboxFor('other', ['/code/else'], list)], [null, tight, one, null]);
+  // Somebody is at work in the last one: then the one before. The same chat is never in its own way.
+  assert.ok(takeTurn(two, 'busy', 'Fix the menu'));
+  assert.ok(!takeTurn(two, 'other') && takeTurn(two, 'busy'));
+  assert.deepEqual([gets('other'), gets('busy')], [one, two]);
+  assert.ok(takeTurn(one, 'mine') && takeTurn(tight, null, null));
+  const shown = (await snapshot([root], list, {}, 'other')).current;
+  assert.deepEqual([shown.name, shown.isMine, shown.busy, /for "Add gift cards"$/.test(shown.used)], [two, false, { about: null, isTerminal: false }, true]);
+  assert.equal((await snapshot([root], list, {}, 'a')).current, null);
+  // A program that ended without a word is not at work.
+  [one, two, tight].forEach(endTurn);
+  assert.equal(busyWith(loadState().sandboxes[two]), null);
+  for (const turn of [{ chat: 'x', pid: 2 ** 22 + 7, at: Date.now() }, { chat: 'x', pid: process.pid, at: 0 }]) assert.equal(busyWith({ turn }), null);
+  assert.deepEqual([taskWords(' Fix\u001b[2J it\nand more'), taskWords('x'.repeat(90)).length, taskWords('')], ['Fix?[2J it', 60, null]);
+  [one, two, tight].forEach(forgetSandbox);
 });
 
 // Runs in the sandbox, in front of Docker's own runc. Here with a made-up container.
@@ -716,7 +799,7 @@ test('a person reads what a website is, and what is not in the sandbox', async (
   assert.match(secrets, /`a\.pem`, which may hold secrets/);
   const said = [];
   reader('/x', (...events) => said.push(...events))({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: 'Not logged in · Please run /login' }] } });
-  assert.match(said.at(-1).text, /sandbox terminal/);
+  assert.match(said.at(-1).text, /box terminal/);
 });
 
 test('one server inside the network can be opened, and everything around it stays closed', async () => {

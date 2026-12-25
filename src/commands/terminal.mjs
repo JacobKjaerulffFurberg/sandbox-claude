@@ -2,18 +2,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ui } from '../ui.mjs';
 import * as sbx from '../sbx.mjs';
-import { boxToOpen, lastUsed, projectRoots, rank, runningNames } from '../pick.mjs';
+import { atWork, boxToOpen, busyWith, endTurn, projectRoots, rank, runningNames, takeTurn, usedFor } from '../pick.mjs';
 import { findSandbox, loadState, saveSandbox } from '../state.mjs';
 import { unsentWork } from '../work.mjs';
 import { getProfile } from '../profiles.mjs';
-import { ago, clean } from '../text.mjs';
+import { clean, plural } from '../text.mjs';
 import { UserError, notGit } from '../errors.mjs';
 import { getTools } from '../config.mjs';
 import { platform } from '../../platform/index.mjs';
 import { createSandbox, teachClaude } from './create.mjs';
 import { describeWork } from './list.mjs';
-import { changePermissions, openAgain, reach, refreshFiles, refreshInside, usualSites } from './permissions.mjs';
+import { changePermissions, giveProject, openAgain, reach, refreshFiles, refreshInside, usualSites } from './permissions.mjs';
+import { keepLater } from '../images.mjs';
+import { newerCommits, rememberTogether, usedTogether } from '../projects.mjs';
 import { remove } from './remove.mjs';
+import { reuseInTerminal } from './talk.mjs';
 import { send } from './send.mjs';
 
 const NEW = Symbol('new');
@@ -27,13 +30,14 @@ export async function pickSandbox(target, options, command) {
   const [root] = roots;
   const existing = options.new || !ui.interactive ? [] : rank(loadState().sandboxes, await runningNames(), roots).filter((s) => !options.profileGiven || s.box.profile === options.profile);
   if (existing.length) {
+    const newer = await Promise.all(existing.map(({ box }) => newerCommits(box)));
     const choice = await ui.choose(`Sandboxes for ${clean(path.basename(root))}`, [
-      ...existing.map(({ name, box, running }) => ({ label: `Continue in ${name}`, detail: `${getProfile(box.profile).title}, ${running ? 'running' : 'stopped'}, last used ${ago(lastUsed(box))}`, value: name })),
+      ...existing.map(({ name, box, running }, i) => ({ label: `Continue in ${name}`, detail: `${getProfile(box.profile).title}, ${running ? 'running' : 'stopped'}, ${usedFor(box)}${newer[i] ? `. Your project has ${plural(newer[i], 'newer commit')}` : ''}`, value: name })),
       { label: 'Make a new one', detail: `${getProfile(options.profile).title}. ${getProfile(options.profile).summary}`, value: NEW },
     ], { fallback: 0 });
     if (choice !== NEW) return { name: choice, isNew: false };
   }
-  return { name: (await createSandbox(root, { profileName: options.profile })).name, isNew: true };
+  return { name: (await createSandbox(root, { profileName: options.profile, isQuick: true })).name, isNew: true };
 }
 
 // An older sandbox gets today's rules and answers before it is opened again. A new one just got them.
@@ -83,8 +87,8 @@ async function afterSession(name) {
 }
 
 export async function terminal(args, options) {
-  const { name, isNew } = await pickSandbox(args[0], options, 'terminal');
-  const box = await boxToOpen(name);
+  let { name, isNew } = await pickSandbox(args[0], options, 'terminal');
+  let box = await boxToOpen(name);
 
   if (options.window) {
     await platform.openTerminal(name, getTools().node, [process.argv[1], 'terminal', name]);
@@ -94,14 +98,48 @@ export async function terminal(args, options) {
   if (!ui.interactive) {
     throw new UserError('Claude needs a terminal window to run in.', { next: `Open one with: sandbox terminal ${name} --window` });
   }
-  if (!isNew) await refresh(name, box);
-  const usual = isNew ? usualSites(box.repoPath) : [];
-  if (usual.length && box.profile !== 'strict') {
-    const chosen = await ui.choose('Open again what was open last time?', [
-      { label: 'Yes', detail: usual.map((s) => `${s.host}${s.access === 'full' ? ' (read and change)' : ''}`).join(', '), value: true },
+  // Two at once would change the same files.
+  while (!takeTurn(name, null)) {
+    const busy = busyWith(loadState().sandboxes[name]);
+    if (!busy) continue;
+    const isWaiting = await ui.choose(`${name} is in use by ${atWork(busy)}`, [
+      { label: 'Wait until that is done', value: true },
+      { label: 'Make a new sandbox for this project', value: false },
+    ], { fallback: 0 });
+    if (isWaiting) {
+      ui.line('Waiting. To stop, press Ctrl-C.');
+      while (busyWith(loadState().sandboxes[name] ?? {})) await new Promise((r) => setTimeout(r, 1000));
+    } else {
+      name = (await createSandbox(box.repoPath, { profileName: box.profile, isQuick: true })).name;
+      isNew = true;
+    }
+    box = await boxToOpen(name);
+  }
+  try {
+    await open(name, isNew, box);
+  } finally {
+    if (loadState().sandboxes[name]) endTurn(name);
+  }
+}
+
+async function open(name, isNew, box) {
+  if (!isNew) {
+    await refresh(name, box);
+    for (const text of await reuseInTerminal(name, process.cwd())) ui.note(text);
+  }
+  // The same as the panel shows for a new sandbox.
+  const usual = isNew && box.profile !== 'strict' ? usualSites(box.repoPath) : [];
+  const together = isNew ? usedTogether(box.repoPath) : [];
+  if (usual.length || together.length) {
+    const chosen = await ui.choose('Start with what was there last time?', [
+      { label: 'Yes', detail: [...together.map((folder) => `${clean(path.basename(folder))} (a copy)`), ...usual.map((s) => `${s.host}${s.access === 'full' ? ' (read and change)' : ''}`)].join(', '), value: true },
       { label: 'No, Claude asks again', value: false },
     ], { fallback: 0 });
-    if (chosen) for (const { host, why } of await openAgain(name, usual.map((s) => s.host))) ui.warn(`${host} is not open: ${why}`);
+    if (chosen) {
+      for (const folder of together) await giveProject(name, folder).catch((error) => ui.warn(`${clean(path.basename(folder))} could not be added: ${clean(error.message)}`));
+      if (together.length) await teachClaude(name, loadState().sandboxes[name], getProfile(box.profile)); // so it knows all of them
+      for (const { host, why } of await openAgain(name, usual.map((s) => s.host))) ui.warn(`${host} is not open: ${why}`);
+    } else rememberTogether(box.repoPath, []);
   }
   saveSandbox(name, { openedAt: new Date().toISOString() });
   // A chat beside the panel goes on there, so it is not continued here.
@@ -115,6 +153,7 @@ export async function terminal(args, options) {
     ]);
     ui.line();
     const { code } = await sbx.attach(name, more ? ['--', '--continue'] : []);
+    keepLater(name);
     if (code !== 0) ui.note(`The session ended with code ${code}.`);
     if (!(await afterSession(name))) return;
     more = await sbx.hasChat(name);

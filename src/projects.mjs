@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as sbx from './sbx.mjs';
-import { git, gitList, gitOk, gitText, stripCredentials, withoutOwnFilters } from './git.mjs';
+import { tool } from './config.mjs';
+import { git, gitList, gitOk, gitText, quote, stripCredentials, withoutOwnFilters } from './git.mjs';
 import { getProfile } from './profiles.mjs';
 import { loadState, settle, stagingPath, updateState } from './state.mjs';
 import { holdsLogin, looksSecret, mayHoldLogin } from './risky.mjs';
@@ -99,6 +100,59 @@ export async function copyRepo(repo, target, profile) {
 
 // What we keep of a project, to be able to send its work later.
 export const factsOf = (repo) => ({ baseBranch: repo.branch, baseCommit: repo.commit, basePushed: repo.basePushed, origin: repo.origin });
+
+// How many commits a project got since its copy was made. Looked up only now and then: the panel asks every two seconds.
+const counted = new Map();
+export async function newerCommits({ repoPath, baseBranch, baseCommit }) {
+  const key = `${repoPath} ${baseCommit}`;
+  const last = counted.get(key);
+  if (last && Date.now() - last.at < 15000) return last.count;
+  const count = Number(await gitText(repoPath, ['rev-list', '--count', `${baseCommit}..refs/heads/${baseBranch}`], { allowFail: true }).catch(() => 0)) || 0;
+  counted.set(key, { at: Date.now(), count });
+  return count;
+}
+
+// Every commit of the person that the work in a sandbox can start from: the one it was made from, and newer ones since then.
+export const basesOf = (project) => [...new Set([project.baseCommit, ...(project.bases || [])])];
+
+const MOVE = `
+set -e
+cd "$1"
+test -z "$(git status --porcelain --untracked-files=normal)"
+git switch --quiet --no-track -C "$2" "$3"
+test "$(git rev-parse HEAD)" = "$3"
+`;
+// Brings the person's newest commits into a sandbox, as the branch "computer/main". With "canMove", the project there also
+// starts from them. That is only for a project where nothing waits to be sent. What was sent before stays there, as a branch.
+// Returns null if there is nothing new, or what came: { repo, count, isMoved }.
+export async function catchUp(name, as, { folder = null, canMove = false } = {}) {
+  const box = loadState().sandboxes[name];
+  const project = projectsOf(box).find((p) => p.as === as);
+  const repo = await inspectRepo(folder ?? project.repoPath);
+  const isSame = repo.commit === project.baseCommit && repo.branch === project.baseBranch;
+  // The person may be looking at the work that came from here.
+  if (isSame || project.sentCommits?.includes(repo.commit)) return { repo, count: 0, isMoved: false, isSame: true };
+  // Without old commits, Git can't bring the two together.
+  const isShort = getProfile(box.profile).history === 'none';
+  const count = Number(await gitText(repo.repoPath, ['rev-list', '--count', `${project.baseCommit}..${repo.commit}`], { allowFail: true })) || 0;
+  if (isShort && !canMove) return { repo, count, isMoved: false };
+  const isThere = basesOf(project).includes(repo.commit);
+  if (!isThere || canMove) {
+    const ref = `refs/remotes/computer/${repo.branch}`;
+    await git(project.stagingPath, ['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', ...(isShort ? ['--depth', '1'] : []), '--', repo.repoPath, `+refs/heads/${repo.branch}:${ref}`], { timeout: 600000 });
+    if ((await gitText(project.stagingPath, ['rev-parse', ref])) !== repo.commit) throw new Error('Your project changed while it was being copied. Try again.');
+    // A branch that was sent stays what it is, so new work gets another name.
+    const taken = [...(project.sentBranches || []), project.sentBranch];
+    let branch = project.branch;
+    for (let n = 2; taken.includes(branch); n++) branch = `${box.branch.replace(/-\d$/, '')}-${n}`;
+    // Not through the folder that the sandbox can read: it sees new files there only after a while.
+    await git(project.stagingPath, ['push', '--quiet', '--no-verify', '--no-follow-tags', '--recurse-submodules=no', '--receive-pack', `${quote(tool('sbx'))} exec --no-progress -i ${name} git -c receive.shallowUpdate=true receive-pack`, project.vmPath, `+${ref}:${ref}`], { timeout: 600000 });
+    if (canMove) await sbx.script(name, MOVE, [project.vmPath, branch, repo.commit], { timeout: 600000 });
+    const bases = [...new Set([repo.commit, ...basesOf(project)])];
+    saveProject(name, as, canMove ? { ...factsOf(repo), origin: project.origin ?? repo.origin, branch, bases } : { bases });
+  }
+  return { repo, count, isMoved: canMove };
+}
 
 // All projects of a sandbox. "as" is the folder in the sandbox. The first is the one that it was made for, with "as" empty.
 export const projectsOf = (box) => [{ ...box, as: '' }, ...(box.projects || [])];

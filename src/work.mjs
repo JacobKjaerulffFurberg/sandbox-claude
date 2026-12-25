@@ -1,6 +1,6 @@
 // What is inside a sandbox that has not been sent yet.
 import * as sbx from './sbx.mjs';
-import { projectsOf } from './projects.mjs';
+import { basesOf, projectsOf } from './projects.mjs';
 
 const PROBE = `
 set -e
@@ -17,8 +17,9 @@ printf '{"ahead":%d,"dirty":%d,"stash":%d}\\n' "$ahead" "$dirty" "$stash"
 // For every project in the sandbox, and all together. Throws if it can't be checked. Callers must treat that as "there may
 // be unsent work".
 export async function unsentWork(name, box, timeout = 60000) {
-  const projects = await Promise.all(projectsOf(box).map(async ({ as, repoName, vmPath, baseCommit, sentCommits }) => {
-    const result = await sbx.script(name, PROBE, [vmPath, baseCommit, ...(sentCommits || [])], { timeout });
+  const projects = await Promise.all(projectsOf(box).map(async (project) => {
+    const { as, repoName, vmPath, baseCommit, sentCommits } = project;
+    const result = await sbx.script(name, PROBE, [vmPath, baseCommit, ...basesOf(project), ...(sentCommits || [])], { timeout });
     const { ahead, dirty, stash } = JSON.parse(result.stdout.trim().split('\n').at(-1));
     if (![ahead, dirty, stash].every(Number.isInteger)) throw new Error('Unexpected answer from the sandbox.');
     return { as, repoName, ahead, dirty, stash };

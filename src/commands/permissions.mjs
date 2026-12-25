@@ -11,6 +11,7 @@ import { attach, detach, keepAttached } from '../attach.mjs';
 import { addFiles, describeAdd } from '../adding.mjs';
 import { askedPath, canTakeBack, copiesOf, describe, giveIn, kindOf, lookUp, nameOf, takeBack } from '../files.mjs';
 import { addProject, describeProject, dropProject, findProject, isGitProject, projectsOf } from '../projects.mjs';
+import { giveLater } from '../images.mjs';
 import { closeApp, describeApp, openApp, portsIn } from '../apps.mjs';
 import { unsentWork } from '../work.mjs';
 import { platform } from '../../platform/index.mjs';
@@ -203,7 +204,7 @@ export async function openSite(name, input, { upload = false, inside = false } =
   const closed = getProfile(box.profile).deny.find((d) => d.host === host);
   if (closed) {
     throw new UserError(`${host} is closed on purpose in this sandbox. ${closed.why}`, {
-      next: box.profile === 'strict' && !closed.label ? 'If you need packages, make a sandbox with: sandbox terminal --new --profile web' : [],
+      next: box.profile === 'strict' && !closed.label ? 'If you need packages, make a sandbox with: sandbox terminal --new' : [],
     });
   }
   if (upload && isPartOfProfile(box, host)) throw new UserError(`Uploads to ${host} are blocked on purpose. Downloads already work.`);
@@ -302,6 +303,7 @@ export async function giveProject(name, folder, asked = null) {
     if (asked && !isNew) Object.assign(as ? b.projects.find((p) => p.as === as) : b, { asked, at: new Date().toISOString() });
   });
   await answer(name);
+  if (isNew) giveLater(name);
   if (repo.uncommitted) ui.note(`${plural(repo.uncommitted, 'file')} that you did not commit stayed out.`);
   ui.ok(isNew ? `Claude has its own copy of ${clean(repo.repoName)} now. Your project does not change.` : `${clean(repo.repoName)} is in this sandbox already.`);
   return vmPath;
@@ -340,6 +342,7 @@ export async function giveFiles(name, input, asked) {
   });
   await answer(name);
   for (const { why, files } of gave.left) ui.note(`Left out, because they ${why}: ${files.slice(0, 5).join(', ')}${files.length > 5 ? ` and ${files.length - 5} more` : ''}`);
+  if (gave.isNamesOnly) ui.warn('There are too many files to look in all of them for keys. For some, only the name was checked.');
   ui.ok(`Claude can read ${gave.shown} now (${plural(gave.count, 'file')}, ${gave.size}). It can't change your files.`);
 }
 

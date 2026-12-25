@@ -6,8 +6,9 @@ import { isStopping } from './stop.mjs';
 import { readJson } from './config.mjs';
 import { create } from './commands/create.mjs';
 import { terminal } from './commands/terminal.mjs';
-import { talk } from './commands/talk.mjs';
+import { join, talk } from './commands/talk.mjs';
 import { watch } from './commands/watch.mjs';
+import { images } from './images.mjs';
 import { cleanUp, list, stop } from './commands/list.mjs';
 import { send } from './commands/send.mjs';
 import { allow, block, give, permissions } from './commands/permissions.mjs';
@@ -23,11 +24,11 @@ const JSON_FLAG = { json: { type: 'boolean' } };
 // "profile" is the default for that command.
 const COMMANDS = {
   terminal: {
-    run: terminal, profile: 'strict', max: 1, usage: '[project or sandbox]',
+    run: terminal, profile: 'web', max: 1, usage: '[project or sandbox]',
     about: 'Open Claude in a sandbox, in this terminal.',
     options: { ...PROFILE, new: { type: 'boolean' }, window: { type: 'boolean' } },
-    help: ['--profile NAME  strict (default) or web', '--new           Make a new sandbox even if this project has one', '--window        Open in a new terminal window'],
-    examples: ['sandbox terminal', 'sandbox terminal ~/code/my-app --profile web'],
+    help: ['--profile NAME  web (default) or strict', '--new           Make a new sandbox even if this project has one', '--window        Open in a new terminal window'],
+    examples: ['sandbox terminal', 'sandbox terminal ~/code/my-app --profile strict'],
   },
   create: {
     run: create, profile: 'web', max: 1, usage: '[project]',
@@ -64,22 +65,22 @@ const COMMANDS = {
     help: ['--project       It is a Git project: Claude gets its own copy to work in', '--pick file     Choose it in a window. Also: --pick folder', '--answer PATH   It is the answer to what Claude asked for', '--no            With --answer: keep it to yourself', '--back NAME     Take back what you gave'],
     examples: ['sandbox give my-app-k3fz ~/Desktop/plan.png', 'sandbox give my-app-k3fz ~/code/my-api --project'],
   },
-  remove: { run: remove, max: 1, usage: '<sandbox>', about: 'Delete a sandbox. Stops if there is work you have not sent.', options: {}, help: [], examples: ['sandbox remove my-app-k3fz'] },
+  remove: { run: remove, max: 1, usage: '<sandbox>', about: 'Delete a sandbox. Stops if there is work you have not sent.', options: { anyway: { type: 'boolean' } }, help: ['--anyway        Delete it without asking, also with work you have not sent'], examples: ['sandbox remove my-app-k3fz'] },
   stop: { run: stop, max: 1, usage: '<sandbox>', about: 'Turn a sandbox off now, to free its memory. Nothing in it is lost.', options: {}, help: [], examples: ['sandbox stop my-app-k3fz'] },
-  clean: { run: cleanUp, max: 0, usage: '', about: "Remove old versions of Docker's Linux for Claude, that no sandbox uses.", options: {}, help: [], examples: ['sandbox clean'] },
+  clean: { run: cleanUp, max: 0, usage: '', about: "Remove old versions of Docker's Linux for Claude, that no sandbox uses. This also happens by itself.", options: { images: { type: 'boolean' } }, help: ['--images        Also the Docker images that were kept for your next sandboxes'], examples: ['sandbox clean'] },
   doctor: { run: doctor, max: 0, usage: '', about: 'Test that the isolation works on this computer.', options: { quick: { type: 'boolean' }, details: { type: 'boolean' } }, help: ['--quick         Check the setup only, without making sandboxes', '--details       Show the evidence for every test'], examples: ['sandbox doctor'] },
   setup: {
     run: setup, max: 0, usage: '',
     about: 'Get this computer ready. Shows every change and asks first.',
     options: { check: { type: 'boolean' }, yes: { type: 'boolean' }, 'no-test': { type: 'boolean' }, 'no-shortcuts': { type: 'boolean' } },
-    help: ['--check         Only show what is missing. Changes nothing', '--yes           Do not ask. Only use it after reading the list', '--no-shortcuts  Leave out /sandbox and the terminal command', '--no-test       Skip the isolation tests at the end'],
+    help: ['--check         Only show what is missing. Changes nothing', '--yes           Do not ask. Only use it after reading the list', '--no-shortcuts  Leave out /box and the terminal command', '--no-test       Skip the isolation tests at the end'],
     examples: ['sandbox setup --check', 'sandbox setup'],
   },
   install: {
     run: install, max: 0, usage: '',
-    about: 'Add /sandbox to Claude, and sandbox to the terminal. Part of setup.',
+    about: 'Add /box to Claude, and sandbox to the terminal. Part of setup.',
     options: { 'no-shortcuts': { type: 'boolean' } },
-    help: ['--no-shortcuts  Only the button. Leaves out /sandbox and the terminal command'],
+    help: ['--no-shortcuts  Only the button. Leaves out /box and the terminal command'],
     examples: ['sandbox install'],
   },
   watch: {
@@ -90,8 +91,18 @@ const COMMANDS = {
   talk: {
     run: talk, profile: 'web', max: 1, usage: '[project]', hidden: true,
     about: 'Used by the panel in Claude: gives one message to Claude in the sandbox, and prints what it says and does.',
-    options: { ...PROFILE, chat: { type: 'string' }, new: { type: 'boolean' }, with: { type: 'string', multiple: true }, open: { type: 'string', multiple: true }, drop: { type: 'string', multiple: true }, model: { type: 'string' }, effort: { type: 'string' } },
-    help: ['--chat ID       The chat on this computer that the message comes from', '--new           Give a new chat a sandbox of its own', '--with FOLDER   Another project for a new sandbox. Can be there several times', '--open WEBSITE  One of last time, to open again in a new sandbox', '--drop WEBSITE  One of last time, to forget'], examples: ['sandbox talk --chat ID'],
+    options: { ...PROFILE, chat: { type: 'string' }, with: { type: 'string', multiple: true }, open: { type: 'string', multiple: true }, drop: { type: 'string', multiple: true }, model: { type: 'string' }, effort: { type: 'string' } },
+    help: ['--chat ID       The chat on this computer that the message comes from', '--with FOLDER   Another project for a new sandbox. Can be there several times', '--open WEBSITE  One of last time, to open again in a new sandbox', '--drop WEBSITE  One of last time, to forget'], examples: ['sandbox talk --chat ID'],
+  },
+  images: {
+    run: images, max: 1, usage: '<sandbox>', hidden: true,
+    about: 'Used by sandbox itself: keeps the Docker images of a sandbox for the next one.',
+    options: { give: { type: 'boolean' } }, help: ['--give          Give a new sandbox what was kept'], examples: ['sandbox images my-app-k3fz'],
+  },
+  join: {
+    run: join, max: 1, usage: '[sandbox]', hidden: true,
+    about: 'Used by the panel in Claude: says which sandbox a new chat gets, or chooses one.',
+    options: { chat: { type: 'string' }, new: { type: 'boolean' }, kind: { type: 'string' }, any: { type: 'boolean' } }, help: ['--chat ID       The chat on this computer', '--new           A new sandbox', '--kind NAME     One of this kind: strict or web', '--any           Forget what this chat asked for before'], examples: ['sandbox join my-app-k3fz --chat ID'],
   },
   uninstall: { run: uninstall, max: 0, usage: '', about: 'Remove this tool. Keeps your sandboxes.', options: {}, help: [], examples: ['sandbox uninstall'] },
 };
@@ -129,7 +140,7 @@ async function dispatch(argv) {
   const [first, ...rest] = argv[0] === '--plain' && argv.length > 1 ? [...argv.slice(1), '--plain'] : argv;
   if (first === undefined || first === '--plain') {
     ui.plain = first === '--plain';
-    return ui.interactive ? home([], { profile: 'strict' }) : helpAll();
+    return ui.interactive ? home([], { profile: 'web' }) : helpAll();
   }
   if (['help', '--help', '-h'].includes(first)) {
     const topic = ALIASES[rest[0]] || rest[0];

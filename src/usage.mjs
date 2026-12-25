@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import * as sbx from './sbx.mjs';
+import { keptSize } from './images.mjs';
 import { paths } from './paths.mjs';
 import { platform } from '../platform/index.mjs';
 
@@ -32,12 +33,13 @@ export async function usage() {
   }));
   const { old, size } = sortImages(found.images ?? []);
   const drive = fs.statfsSync(fs.existsSync(paths.root) ? paths.root : os.homedir());
+  const kept = keptSize(); // Docker images for the next sandboxes
   const oldSize = sum(old.map((i) => i.unique_size ?? i.size));
   return {
     boxes,
     memory: { used: sum(boxes.map((b) => b.memory ?? 0)), total: os.totalmem() },
-    disk: { used: sum(boxes.map((b) => b.disk)) + size, free: drive.bavail * drive.bsize },
-    shared: size - oldSize,
+    disk: { used: sum(boxes.map((b) => b.disk)) + size + kept, free: drive.bavail * drive.bsize },
+    shared: size - oldSize + kept,
     old: { size: oldSize, ids: old.map((i) => i.id) },
   };
 }

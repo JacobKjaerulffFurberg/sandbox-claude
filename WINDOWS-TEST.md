@@ -19,7 +19,7 @@ Claude can help. Clone this project on the PC, open Claude Code in that folder, 
 | 1 | Run `powershell -ExecutionPolicy Bypass -File install.ps1 -Check` | List what is missing and change nothing | PASS |
 | 2 | Run it without `-Check` | Ask before each group of changes, then run the isolation tests | PASS with `-Yes`. The questions were not tried |
 | 3 | Look at the isolation tests | Every line says `PASS` | PASS, all 13 |
-| 4 | Restart Claude Desktop, open a new chat about a throwaway project in a folder with a space and an `æ`, `ø` or `å` in its path, and type `/sandbox` | A panel opens beside the chat | Not tried. A sandbox for such a path works |
+| 4 | Restart Claude Desktop, open a new chat about a throwaway project in a folder with a space and an `æ`, `ø` or `å` in its path, and type `/box` | A panel opens beside the chat | Not tried. A sandbox for such a path works |
 | 5 | Ask Claude to run `uname -a`, `whoami` and `pwd` | It says Linux and `agent` | PASS, run without Claude |
 | 6 | Say: `look at the folder TEST on my desktop` (make one first, with a file of more than 1 GB), and press **Let it read** | Claude can read it at once, and the disk is not fuller | PASS with `sandbox give`: 1.2 GB in a second. The button was not tried |
 | 7 | Ask Claude to change a file in there, as root | It can't, and your file is the same | PASS, run without Claude, also after a remount |

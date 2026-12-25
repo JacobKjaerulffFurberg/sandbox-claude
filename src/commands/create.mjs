@@ -7,7 +7,9 @@ import { paths, realPath } from '../paths.mjs';
 import { getProfile } from '../profiles.mjs';
 import { NO_MCP, guide, managedSettings } from '../managed.mjs';
 import { COMMANDS, answersFor, saveAnswers } from '../ask.mjs';
+import { projectRoots } from '../pick.mjs';
 import { copyRepo, factsOf, inspectRepo, projectsOf } from '../projects.mjs';
+import { cleanLater, giveLater } from '../images.mjs';
 import { forgetSandbox, loadState, newName, saveSandbox, stagingPath } from '../state.mjs';
 import { clean, plural } from '../text.mjs';
 import { Cancelled, UserError } from '../errors.mjs';
@@ -33,7 +35,7 @@ function explain(repo) {
 export function leftOut(repo) {
   const some = repo.secrets.slice(0, 5).map((file) => `\`${clean(file).replaceAll('`', '')}\``).join(', ');
   return [
-    repo.uncommitted ? `${plural(repo.uncommitted, 'file')} in ${clean(repo.repoName)} with changes that you did not commit ${repo.uncommitted === 1 ? 'is' : 'are'} not in the sandbox. Need ${repo.uncommitted === 1 ? 'it' : 'them'}? Commit first, then type \`/sandbox new\` in a new chat.` : '',
+    repo.uncommitted ? `${plural(repo.uncommitted, 'file')} in ${clean(repo.repoName)} with changes that you did not commit ${repo.uncommitted === 1 ? 'is' : 'are'} not in the sandbox. Need ${repo.uncommitted === 1 ? 'it' : 'them'}? Commit first. The next new chat brings ${repo.uncommitted === 1 ? 'it' : 'them'} in.` : '',
     repo.secrets.length ? `Claude can read ${some}${repo.secrets.length > 5 ? ` and ${repo.secrets.length - 5} more` : ''}, which may hold secrets, because ${repo.secrets.length === 1 ? 'it is' : 'they are'} in Git.` : '',
   ].filter(Boolean);
 }
@@ -128,6 +130,10 @@ async function undo(name) {
 export async function createSandbox(input, { profileName = 'web', quiet = false, isQuick = false, name = null } = {}) {
   const profile = getProfile(profileName);
   const repo = await inspectRepo(input);
+  const from = repo.repoPath;
+  // Claude Desktop can give each chat a Git worktree. Those all belong to one project, and share its branches.
+  repo.repoPath = (await projectRoots(from)).at(-1) ?? from;
+  repo.repoName = path.basename(repo.repoPath);
   await sbx.requireSafeSetup();
 
   if (!quiet) {
@@ -154,7 +160,7 @@ export async function createSandbox(input, { profileName = 'web', quiet = false,
 
     await step('Copy your committed files', async () => {
       fs.mkdirSync(paths.repos, { recursive: true, mode: 0o700 });
-      await copyRepo(repo, staging, profile);
+      await copyRepo({ ...repo, repoPath: from }, staging, profile);
     });
 
     await step('Start a sealed-off Linux machine', () => sbx.create({ name, source: staging, deny: profile.deny }));
@@ -193,6 +199,8 @@ export async function createSandbox(input, { profileName = 'web', quiet = false,
       sentCommits: [],
     };
     saveSandbox(name, box);
+    giveLater(name);
+    cleanLater(); // this one may have brought a newer Linux
     warnings.forEach((w) => ui.warn(w));
     return { name, ...box, repoPath: repo.repoPath, repoName: repo.repoName, leftOut: leftOut(repo) };
   } catch (error) {

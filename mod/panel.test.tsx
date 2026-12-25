@@ -11,7 +11,7 @@ const PANE = {
 
 const project = { name: 'shop', folder: '/code/shop' }
 const box = {
-  name: 'shop-k3fz', title: 'Strict', running: true, refused: ['ads.example'], files: [], apps: [], wantsToSend: null,
+  name: 'shop-k3fz', title: 'Strict', isMine: true, running: true, refused: ['ads.example'], files: [], apps: [], wantsToSend: null,
   work: { commits: 3, unsaved: 0, projects: { '': { commits: 3, unsaved: 0 } } }, projects: [{ as: '', name: 'shop', from: '~/code/shop', branch: 'main', hasServer: true }],
   open: [{ host: 'pypi.org', access: 'read', canClose: true }, { host: 'deb.debian.org', access: 'read', canClose: false }],
 }
@@ -62,11 +62,14 @@ function engine(on: any, lines: Line[], answers: Record<string, unknown> = {}) {
 }
 const begin = async ($: any, seen: any, surface: string, args = '') => {
   await $.session.start({ cwd: '/code/shop', surface, isInteractive: true })
-  const said = await $.command.run({ command: 'sandbox', args })
+  const said = await $.command.run({ command: 'box', args })
   await seen.clock.advance(100) // lets the first line of "watch" arrive
   return said
 }
-const commands = (seen: any) => seen.ran.map((r: string[]) => r.slice(1).join(' '))
+const all = (seen: any) => seen.ran.map((r: string[]) => r.slice(1).join(' '))
+// Which sandbox a chat wants is asked with "join". Only the tests about that look at it.
+const commands = (seen: any) => all(seen).filter((one: string) => !one.startsWith('join '))
+const wishes = (seen: any) => all(seen).filter((one: string) => one.startsWith('join '))
 // Types a message in the chat, and returns every piece of the answer.
 const talkTo = async ($: any, seen: any, text: string) => {
   if (text) await $.prompt.submit({ text })
@@ -256,19 +259,30 @@ test('without a map, the kinds of sandbox are words and buttons', async ($, on) 
 })
 
 for (const [surface, key] of [['desktop', 'packages'], ['terminal', 'kind-web']] as const) {
-  test(`${surface}: with a sandbox, "/sandbox new" makes another one, and "/sandbox" goes back`, async ($, on) => {
-    const seen = engine(on, [some])
+  test(`${surface}: a new chat goes on in the sandbox of the project, and says what it was used for`, async ($, on) => {
+    const other = { ...box, isMine: false, used: 'last used 2 hours ago for "Add gift cards"', newer: [{ name: 'shop', commits: 2 }], wantsToSend: '2026-12-25T10:00:00Z' }
+    const says = 'Reusing sandbox k3fz, last used 2 hours ago for "Add gift cards". For a clean one, type /box new'
+    const seen = engine(on, [{ ...some, current: other }], { run: (argv: string[]) => ({ exitCode: 0, stdout: argv[0] === 'join' ? `${says}\n` : '', stderr: '' }) })
+    expect((await begin($, seen, surface)).text).toContain(says)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await has(ui, /^Reusing this sandbox, last used 2 hours ago for "Add gift cards"/)
+    await has(ui, /shop has 2 newer commits\. Your first message brings that in/)
+    // What Claude finished for another chat doesn't open by itself here.
+    expect([commands(seen), seen.toasts]).toEqual([[], []])
+    for (const args of ['new', 'strict', 'continue', 'continue shop-ab23']) await $.command.run({ command: 'box', args })
+    expect(wishes(seen)).toEqual(['join --chat=chat-1', 'join --new --chat=chat-1', 'join --kind=strict --chat=chat-1', 'join --any --chat=chat-1', 'join shop-ab23 --chat=chat-1'])
+    await ui.unmount()
+  })
+
+  test(`${surface}: when another chat is at work in the sandbox, the person can wait or make a new one`, async ($, on) => {
+    const other = { ...box, isMine: false, used: 'last used now', busy: { about: 'Add gift cards', isTerminal: false } }
+    const seen = engine(on, [{ ...calm, current: other }])
     await begin($, seen, surface)
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect(await ui.find({ key })).toBe(undefined)
-    await $.command.run({ command: 'sandbox', args: 'new' })
-    expect(await ui.find({ key })).toBeDefined()
-    await $.command.run({ command: 'sandbox', args: '' })
-    expect(await ui.find({ key })).toBe(undefined)
-    await has(ui, /^icanhazdadjoke\.com$/)
-    await $.command.run({ command: 'sandbox', args: 'web' })
-    await talkTo($, seen, 'hello')
-    expect(seen.talks[0].args).toEqual(['/code/shop', '--chat=chat-1', '--profile=web', '--model=m', '--new'])
+    await has(ui, /in use by another chat: "Add gift cards"\. Wait for it, or make a new one\?/)
+    await hasNot(ui, /^Reusing this sandbox/)
+    await ui.press({ key: 'new' })
+    expect(wishes(seen).at(-1)).toBe('join --new --chat=chat-1')
     await ui.unmount()
   })
 }
@@ -276,7 +290,7 @@ for (const [surface, key] of [['desktop', 'packages'], ['terminal', 'kind-web']]
 const news = (...all: unknown[]) => all as Line[]
 const step = { is: 'step', id: 'toolu_1', kind: 'run', about: 'npm test' }
 
-test('after /sandbox, what the person types goes to the sandbox, and the Claude on this computer is not asked', async ($, on) => {
+test('after /box, what the person types goes to the sandbox, and the Claude on this computer is not asked', async ($, on) => {
   const seen = engine(on, [calm], { talk: [news({ is: 'in', name: 'shop-k3fz' }, { is: 'block' }, { is: 'text', text: 'I run ' }, { is: 'text', text: 'the tests.' }, step, { is: 'stop' }, { is: 'done', id: 'toolu_1', ok: true, text: '12 passed' }, { is: 'block' }, { is: 'text', text: 'All good.' }, { is: 'stop' }, { is: 'end', ok: true })] })
   await begin($, seen, 'desktop')
   const first = await talkTo($, seen, 'Run the tests')
@@ -288,10 +302,35 @@ test('after /sandbox, what the person types goes to the sandbox, and the Claude 
   // The chat holds text from the sandbox now. So it can't go back, and the tools of this computer stay off.
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ key: 'chat' })).toBe(undefined)
-  expect((await $.command.run({ command: 'sandbox', args: 'new' })).text).toContain('stays in its own sandbox')
+  expect((await $.command.run({ command: 'box', args: 'new' })).text).toContain('stays in its own sandbox')
   await hasNot(ui, /Not started/)
   expect((await $.tool.call({ tool: 'Bash', command: 'open -a Calculator' } as never)).deny).toContain('the tools of this computer are off')
   expect(seen.tools).toEqual([])
+  await ui.unmount()
+})
+
+test('an old chat that is opened again gets its news, also without typing /box', async ($, on) => {
+  // What Claude Code keeps with the chat. Nothing else is left after a restart of the app.
+  on('state.get', async (_: unknown, e: any, next: any) => (e.key === 'seat' ? { value: { value: { shape: 'seat-1', value: { chat: 'chat-1', hasTalked: true } }, version: 1 } } : next(e)))
+  const seen = engine(on, [some])
+  await $.session.start({ cwd: '/code/shop', surface: 'desktop', isInteractive: true })
+  await seen.clock.advance(100)
+  expect(seen.watched).toEqual(['/code/shop'])
+  const bar = await $.ui.mount({ plugin: 'sandbox', component: 'AbovePrompt', surface: 'desktop', props: {} } as never)
+  await has(bar, /Claude asks you for something/)
+  const before = seen.opened
+  await bar.press({ key: 'panel' })
+  expect(seen.opened).toBe(before + 1)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await has(ui, /^pypi\.org/)
+  await ui.unmount()
+})
+
+test('the panel says when the own project went on without the sandbox', async ($, on) => {
+  const seen = engine(on, [{ ...calm, current: { ...box, newer: [{ name: 'shop', commits: 2 }] } }])
+  await begin($, seen, 'desktop')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await has(ui, /shop has 2 newer commits\. A new chat brings that in, or tell Claude: Merge my newest commits/)
   await ui.unmount()
 })
 
@@ -433,7 +472,7 @@ test('a request is never hidden behind the review', async ($, on) => {
 
 const GB = 1024 ** 3
 const many: Fleet = {
-  memory: { used: 4 * GB, total: 24 * GB }, disk: { used: 12.6e9, free: 600e9 }, shared: 2.9e9, old: { size: 7.4e9, count: 5 },
+  memory: { used: 4 * GB, total: 24 * GB }, disk: { used: 12.6e9, free: 600e9 }, shared: 2.9e9,
   boxes: [
     { name: 'blog-a1b2', isOn: false, memory: 0, disk: 0.4e9, title: 'Web', projects: ['blog'], made: '2 days ago', isMaking: false },
     { name: 'tune-c3d4', isOn: true, memory: 3 * GB, disk: 1.8e9, title: 'Web', projects: ['tune', 'tune-api', 'tune-config'], made: '1 hour ago', isMaking: false },
@@ -442,17 +481,17 @@ const many: Fleet = {
   ],
 }
 for (const surface of ['desktop', 'terminal'] as const) {
-  test(`${surface}: the overview has every sandbox with its memory and disk, and turns off, deletes and cleans up`, async ($, on) => {
+  test(`${surface}: the overview has every sandbox with its memory and disk, and turns off and deletes`, async ($, on) => {
     const seen = engine(on, [some], { run: (args: string[]) => ({ exitCode: 0, stderr: '', stdout: args[0] === 'list' ? JSON.stringify(many) : 'ok' }) })
     await begin($, seen, surface)
     expect(commands(seen)).toEqual([]) // nothing is measured before the person asks for it
     const ui = await $.ui.mount({ ...PANE, surface })
     await ui.press({ key: 'fleet' })
     await seen.clock.advance(100)
-    for (const words of [/^All sandboxes$/, /^2 of 4 on/, /^4\.0 GB$/, /^of 24\.0 GB$/, /^12\.6 GB$/, /^600 GB still free$/, /^tune \+ 2 more$/, /^3\.0 GB$/, /^1\.8 GB$/, /^unknown$/, /open here/, /^Not made with/, /^7\.4 GB can go$/, /also asks for icanhazdadjoke\.com/]) await has(ui, words)
-    // This chat's own sandbox can't be deleted here, and one of somebody else can't be changed at all.
+    for (const words of [/^All sandboxes$/, /^2 of 4 on/, /^4\.0 GB$/, /^of 24\.0 GB$/, /^12\.6 GB$/, /^600 GB still free$/, /^tune \+ 2 more$/, /^3\.0 GB$/, /^1\.8 GB$/, /^unknown$/, /open here/, /^Not made with/, /also asks for icanhazdadjoke\.com/]) await has(ui, words)
+    // Every one can be deleted. One that something else made can't be turned off here.
     const keys = (await ui.findAll({ type: 'Button' })).map((b: any) => b.key ?? b.props.key)
-    expect(keys).toEqual(['fleet-asks', 'fleet-close', 'stop-shop-k3fz', 'stop-tune-c3d4', 'remove-tune-c3d4', 'remove-blog-a1b2', 'clean'])
+    expect(keys).toEqual(['fleet-asks', 'fleet-close', 'stop-shop-k3fz', 'remove-shop-k3fz', 'stop-tune-c3d4', 'remove-tune-c3d4', 'remove-blog-a1b2', 'remove-other'])
     const did = () => commands(seen).filter((c: string) => c !== 'list --panel')
     await ui.press({ key: 'stop-tune-c3d4' })
     await has(ui, /It is off/)
@@ -463,8 +502,11 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(did()).toEqual(['stop tune-c3d4'])
     await ui.press({ key: 'remove-blog-a1b2' })
     await ui.press({ key: 'sure-blog-a1b2' })
-    await ui.press({ key: 'clean' })
-    expect(did()).toEqual(['stop tune-c3d4', 'remove blog-a1b2', 'clean'])
+    // Nobody can look into this one, so the first question says it, and is the only one.
+    await ui.press({ key: 'remove-other' })
+    await has(ui, /not made with \/box, so nobody can tell/)
+    await ui.press({ key: 'sure-other' })
+    expect(did()).toEqual(['stop tune-c3d4', 'remove blog-a1b2', 'remove other --anyway'])
     // It measures again by itself, until the person goes back.
     const before = commands(seen).length
     await seen.clock.advance(4100)
@@ -479,16 +521,37 @@ for (const surface of ['desktop', 'terminal'] as const) {
   })
 }
 
-test('a sandbox with work that was not sent is not deleted, and the overview says why', async ($, on) => {
-  const seen = engine(on, [calm], { run: (args: string[]) => (args[0] === 'list' ? { exitCode: 0, stderr: '', stdout: JSON.stringify(many) } : { exitCode: 1, stdout: '', stderr: 'Error: blog-a1b2 has work that would be lost: 2 commits not sent. It was not deleted.' }) })
+test('a sandbox with work that was not sent is only deleted after a second yes, that says what would be lost', async ($, on) => {
+  const seen = engine(on, [calm], { run: (args: string[]) => (args[0] === 'list' ? { exitCode: 0, stderr: '', stdout: JSON.stringify(many) } : args.includes('--anyway') ? { exitCode: 0, stdout: 'ok', stderr: '' } : { exitCode: 4, stdout: '', stderr: 'Error: blog-a1b2 has work that would be lost: 2 commits not sent. It was not deleted.\n  Send the work first: sandbox send blog-a1b2\n' }) })
   await begin($, seen, 'desktop')
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'fleet' })
   await seen.clock.advance(100)
   await ui.press({ key: 'remove-blog-a1b2' })
   await ui.press({ key: 'sure-blog-a1b2' })
-  await has(ui, /2 commits not sent/)
-  await has(ui, /^blog$/)
+  await has(ui, /^blog-a1b2 has work that would be lost: 2 commits not sent\. Delete it anyway\? This can't be undone\.$/)
+  await hasNot(ui, /Problem/)
+  await ui.press({ key: 'keep-blog-a1b2' })
+  await ui.press({ key: 'remove-blog-a1b2' })
+  await ui.press({ key: 'sure-blog-a1b2' })
+  expect(commands(seen).filter((c: string) => /anyway/.test(c))).toEqual([])
+  await ui.press({ key: 'sure-blog-a1b2' })
+  expect(commands(seen).filter((c: string) => /anyway/.test(c))).toEqual(['remove blog-a1b2 --anyway'])
+  await has(ui, /It is deleted/)
+  await ui.unmount()
+})
+
+test('/box delete asks about the sandbox of this chat, and an unknown word never goes to Claude in there', async ($, on) => {
+  const seen = engine(on, [calm], { run: (args: string[]) => ({ exitCode: 0, stderr: '', stdout: args[0] === 'list' ? JSON.stringify(many) : 'ok' }) })
+  await begin($, seen, 'desktop')
+  expect((await $.command.run({ command: 'box', args: 'remov' })).text).toContain('There is no /box remov')
+  expect((await $.command.run({ command: 'box', args: 'delete' })).text).toContain('Delete button')
+  await seen.clock.advance(100)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await has(ui, /^Delete it, with this chat/)
+  expect(commands(seen).filter((c: string) => /^remove/.test(c))).toEqual([]) // it only asks
+  await ui.press({ key: 'sure-shop-k3fz' })
+  expect(commands(seen)).toContain('remove shop-k3fz')
   await ui.unmount()
 })
 
@@ -539,7 +602,7 @@ test('in a new chat the window connects after the command, and the panel still c
   let isConnected = false
   on('ui.panes', () => ({ value: [{ id: 'sandbox', title: 'Sandbox', isShown: isConnected, isFocused: false, isPlaced: isConnected }] }))
   await $.session.start({ cwd: '/code/shop', surface: null, isInteractive: false })
-  const said = $.command.run({ command: 'sandbox', args: '' })
+  const said = $.command.run({ command: 'box', args: '' })
   await seen.clock.advance(1000)
   isConnected = true
   await seen.clock.advance(1000)
@@ -556,7 +619,7 @@ test('the app starts a chat in an empty folder and moves it to the project: the 
   seen.root = '/empty/spare-1'
   await $.session.start({ cwd: '/empty/spare-1', surface: 'desktop', isInteractive: true })
   seen.root = '/code/shop' // moved before the first command, without a word
-  await $.command.run({ command: 'sandbox', args: '' })
+  await $.command.run({ command: 'box', args: '' })
   await seen.clock.advance(100)
   expect(seen.watched).toEqual(['/code/shop'])
   seen.root = '/code/other' // moved while the panel is open
@@ -571,7 +634,7 @@ test('where no panel can be shown, the written instructions take over, but a lat
   on('ui.panes', () => ({ value: [] }))
   on('session.attach', (_: unknown, e: any) => ({ clientId: e.clientId }))
   await $.session.start({ cwd: '/code/shop', surface: null, isInteractive: false })
-  const said = $.command.run({ command: 'sandbox', args: '' })
+  const said = $.command.run({ command: 'box', args: '' })
   await seen.clock.advance(6000)
   expect((await said).text).toBe('the written instructions')
   await $.session.attach({ surface: 'desktop', clientId: 'desktop:1' })
@@ -633,7 +696,7 @@ test('Strict opens nothing of the last time', async ($, on) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ key: 'again-pypi.org' })).toBeUndefined()
   await talkTo($, seen, 'hello')
-  expect(seen.talks[0].args).toEqual(['/code/shop', '--chat=chat-1', '--profile=strict', '--model=m', '--new'])
+  expect(seen.talks[0].args).toEqual(['/code/shop', '--chat=chat-1', '--profile=strict', '--model=m'])
   await ui.unmount()
 })
 
