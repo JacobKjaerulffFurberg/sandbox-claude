@@ -30,10 +30,10 @@ export function whyNotAdd(folder) {
   const near = path.relative(home, folder);
   if (isPrivate(folder)) return 'It looks like it holds passwords or keys.';
   if (folder === home || inside(home, folder)) return 'Programs read their settings there. Choose a folder in it.';
-  const parts = (inside(folder, home) ? near : folder).split(path.sep);
-  if (parts.some((part) => part.startsWith('.') || /^(?:library|appdata|system32)$/i.test(part)) || (process.env.PATH || '').split(path.delimiter).some((one) => one && realPath(one) === folder)) return 'Programs keep their own files there.';
   // Files in a project are run, built and read by other tools. They go through the review.
   for (let up = folder; up !== home && up !== path.dirname(up); up = path.dirname(up)) if (fs.existsSync(path.join(up, '.git'))) return 'It is in a Git project. Ask for that project, and send the change for review.';
+  const parts = (inside(folder, home) ? near : folder).split(path.sep);
+  if (parts.some((part) => part.startsWith('.') || /^(?:library|appdata|system32)$/i.test(part)) || (process.env.PATH || '').split(path.delimiter).some((one) => one && realPath(one) === folder)) return 'Programs keep their own files there.';
   if (inside(folder, home)) return null;
   const isShared = process.platform === 'win32' ? path.parse(folder).root.toLowerCase() !== path.parse(process.env.SystemRoot || 'C:\\').root.toLowerCase() : [os.tmpdir(), '/tmp', '/Users/Shared', '/Volumes'].some((one) => inside(folder, realPath(one)));
   return isShared ? null : 'It belongs to the system.';

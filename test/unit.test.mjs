@@ -33,7 +33,7 @@ const { forgetSites, typedPath, usualSites } = await import('../src/commands/per
 const { plan } = await import('../src/commands/setup.mjs');
 const { hasChanged, isStuck } = await import('../src/attach.mjs');
 const { canStart, isPlainName, whyNotAdd } = await import('../src/adding.mjs');
-const { askedPath, canTakeBack, kindOf, describe, giveIn, isPrivate, lookUp, takeAllBack, takeBack, warningFor, whyNot } = await import('../src/files.mjs');
+const { isOnline, askedPath, canTakeBack, kindOf, describe, giveIn, isPrivate, lookUp, takeAllBack, takeBack, warningFor, whyNot } = await import('../src/files.mjs');
 const { paths } = await import('../src/paths.mjs');
 const { forgetName, launcherPath, withRealName } = await import('../src/self.mjs');
 const mac = await import('../platform/mac.mjs');
@@ -173,6 +173,9 @@ test('a key is recognised by what is in the file, whatever its name', async () =
   fs.writeFileSync(path.join(folder, 'plan.txt'), 'hello');
   assert.match(whyNot(path.join(folder, 'sub', 'notes.txt')), /password or a key/);
   assert.equal(whyNot(path.join(folder, 'plan.txt')), null);
+  // Tiny files on Windows and new ones on a Mac look as if they are only online.
+  const seen = (size, age) => ({ blocks: 0, size, ctimeMs: 1e9 - age });
+  assert.deepEqual([isOnline(seen(400, 1e8), 1e9, 'win32'), isOnline(seen(4000, 0), 1e9, 'win32'), isOnline(seen(4000, 100), 1e9, 'darwin'), isOnline(seen(4000, 1e8), 1e9, 'darwin'), isOnline({ ...seen(400, 1e8), blocks: 8 }, 1e9, 'darwin')], [false, true, false, true, false]);
   const name = 'keys-ab23';
   fs.mkdirSync(path.join(stagingPath(name), '.git'), { recursive: true });
   const gave = await giveIn(name, { repoPath: folder }, folder);

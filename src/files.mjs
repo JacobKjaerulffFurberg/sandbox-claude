@@ -45,9 +45,12 @@ function hidesLogin(file) {
     return true;
   }
 }
-// Any other small file: is there a key in it? A file that is only in iCloud is left alone, because reading would download it.
+// A file that is only in iCloud or OneDrive takes no room on the disk. But Windows keeps a tiny file in its list of files, and a
+// Mac only finds room for a new one after a moment. Those count as here, or a key in them would be missed.
+export const isOnline = ({ blocks, size, ctimeMs }, now = Date.now(), system = process.platform) => blocks === 0 && (system === 'win32' ? size > 1024 : now - ctimeMs > 60000);
+// Any other small file: is there a key in it? One that is only online is left alone, because reading would download it.
 function hidesKey(file, found = fs.statSync(file, { throwIfNoEntry: false })) {
-  if (!found?.isFile() || !found.size || found.size > SMALL || found.blocks === 0 || !canHideCode(file)) return false;
+  if (!found?.isFile() || !found.size || found.size > SMALL || isOnline(found) || !canHideCode(file)) return false;
   try {
     return holdsKey(fs.readFileSync(file, 'latin1'));
   } catch {
