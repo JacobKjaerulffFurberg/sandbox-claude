@@ -7,13 +7,15 @@ import * as sbx from '../sbx.mjs';
 import { chooseSandbox, readyBox, runningNames } from '../pick.mjs';
 import { loadState, settle, updateState } from '../state.mjs';
 import { answersFor, saveAnswers } from '../ask.mjs';
-import { askedPath, canTakeBack, describe, giveIn, kindOf, lookUp, nameOf, takeBack } from '../files.mjs';
+import { attach, detach, keepAttached } from '../attach.mjs';
+import { addFiles, describeAdd } from '../adding.mjs';
+import { askedPath, canTakeBack, copiesOf, describe, giveIn, kindOf, lookUp, nameOf, takeBack } from '../files.mjs';
 import { addProject, describeProject, dropProject, findProject, isGitProject, projectsOf } from '../projects.mjs';
 import { closeApp, describeApp, openApp, portsIn } from '../apps.mjs';
 import { unsentWork } from '../work.mjs';
 import { platform } from '../../platform/index.mjs';
 import { CONNECTORS, getProfile, parseHost } from '../profiles.mjs';
-import { table } from '../table.mjs';
+import { fileWords, table } from '../table.mjs';
 import { whatIs } from '../sites.mjs';
 import { addressesOf, hasInsideName, isInside, isNever } from '../network.mjs';
 import { clean, plural } from '../text.mjs';
@@ -61,7 +63,7 @@ export async function reach(name) {
     if (asked) {
       // Asked once more after the answer: the person changed their mind, or the file is another one now.
       const kind = kindOf(asked);
-      const answered = [...(box.files || []), ...(box.projects || []), ...(box.apps || []), ...(box.keptFiles || []), ...(box.settled || [])].filter((f) => f.asked === asked).map((f) => Date.parse(f.at));
+      const answered = [...(box.files || []), ...(box.projects || []), ...(box.apps || []), ...(box.adds || []), ...(box.keptFiles || []), ...(box.settled || [])].filter((f) => f.asked === asked).map((f) => Date.parse(f.at));
       // Claude waits for a file or a project, and for nothing else. An app or finished work is still there later.
       const since = kind === 'send' ? Date.parse(box.reviewedAt) || 0 : kind === 'app' ? Date.now() - 12 * 3600000 : opened;
       if (kind === 'app' && box.apps?.some((a) => a.asked === asked)) shownAt.set(asked, b.last); // it is open already
@@ -74,7 +76,7 @@ export async function reach(name) {
   }
   // The oldest first, so that a new request never moves the ones a person is about to answer.
   const blocked = [...tries].map(([host, t]) => ({ host, about: whatIs(host), ...(hasInsideName(host) || box.insideAsked?.includes(host) ? { inside: true } : {}), ...t })).sort((a, b) => Date.parse(a.first) - Date.parse(b.first));
-  const describeAsk = { file: describe, project: (asked) => describeProject(asked.slice(8), box), app: describeApp };
+  const describeAsk = { file: describe, add: describeAdd, project: (asked) => describeProject(asked.slice(8), box), app: describeApp };
   // A website that Claude wants to send data to. It can be open already, to read.
   for (const [asked, at] of asks) {
     if (kindOf(asked) !== 'change') continue;
@@ -102,13 +104,16 @@ export async function reach(name) {
     refused,
     blocked: blocked.filter((b) => !OWN_CALLS.has(b.host)),
     askedFiles: await Promise.all(askedFiles),
-    files: (box.files || []).map((f) => ({ shown: nameOf(f.from), as: f.as, at: f.at, canClose: canTakeBack(f) })),
+    files: [
+      ...(box.files || []).map((f) => ({ shown: nameOf(f.from), as: f.as, at: f.at, canClose: canTakeBack(f), ...(f.isAway ? { isAway: true } : {}) })),
+      ...(box.adds || []).map((a) => ({ shown: nameOf(a.folder), as: a.asked, at: a.at, canClose: true, canAdd: true })),
+    ],
     triedByClaudeCode: blocked.filter((b) => OWN_CALLS.has(b.host)).map((b) => b.host),
   };
 }
 
 // What Claude asks for, in the words of a person.
-export const ASKED = { file: 'to read', project: 'to work in a copy', app: 'to show you' };
+export const ASKED = { file: 'to read', add: 'to add files', project: 'to work in a copy', app: 'to show you' };
 
 function show(r) {
   const rows = [
@@ -118,14 +123,14 @@ function show(r) {
     ...r.projects.map((p) => ['Open', p.name, `its own copy, from ${p.branch}`]),
     ...r.apps.map((a) => ['Open', `localhost:${a.ports[0]}`, 'an app in your browser']),
     ...r.open.map((s) => ['Open', s.host, s.inside ? `inside your network, ${s.access === 'full' ? 'can read and change' : 'can only read'}` : s.access === 'full' ? 'downloads and uploads' : DOWNLOADS]),
-    ...r.files.map((f) => ['Open', f.shown, 'can read, not change']),
+    ...r.files.map((f) => ['Open', f.shown, fileWords(f).toLowerCase()]),
     ...r.closedOnPurpose.map((label) => ['Closed', label, 'on purpose']),
     ...r.refused.map((host) => ['Closed', host, 'you said no']),
     ['Closed', 'Every other website', ''],
   ];
   const pad = Math.min(44, Math.max(...rows.map(([, what]) => what.length))) + 2;
   ui.heading(`What ${r.name} can reach`);
-  for (const [state, what, how] of rows) ui.line(`  ${ui.style(state === 'Open' ? 'green' : 'yellow', state.padEnd(9))}${`${what.padEnd(pad)}${how}`.trimEnd()}`);
+  for (const [state, what, how] of rows) ui.line(`  ${ui.style(state === 'Open' ? 'green' : 'yellow', state.padEnd(9))}${`${what.length < pad ? what.padEnd(pad) : `${what}  `}${how}`.trimEnd()}`);
   if (r.triedByClaudeCode.length) {
     ui.line();
     ui.para(`Claude Code also tried ${r.triedByClaudeCode.join(', ')} by itself. It works without.`, '  ');
@@ -148,6 +153,21 @@ export async function refreshInside(name) {
   if (insideOf({ sites }).sort().join() === insideOf(box).sort().join()) return;
   await sbx.closeOwnNetwork(name, insideOf({ sites }));
   updateState((s) => void (s.sandboxes[name].sites = sites));
+}
+
+// Folders on a drive that is gone are taken off, and are attached again when it is back.
+export async function refreshFiles(name) {
+  const { files = [] } = readyBox(name);
+  const mounts = files.flatMap((f) => f.mounts || []);
+  if (!mounts.length) return;
+  const { gone, numbers } = await keepAttached(name, mounts);
+  const isAway = (f) => (f.mounts || []).some((m) => gone.includes(m.to));
+  if (!numbers.size && !files.some((f) => isAway(f) !== Boolean(f.isAway))) return;
+  updateState((s) => s.sandboxes[name].files.forEach((f) => {
+    if (isAway(f)) f.isAway = true;
+    else delete f.isAway;
+    for (const m of f.mounts || []) if (numbers.has(m.to)) m.ino = numbers.get(m.to);
+  }));
 }
 
 // What a new sandbox of a project gets again: the websites and servers that were open in the last ones. Until something
@@ -262,6 +282,11 @@ async function giveAsked(name, asked) {
   if (kind === 'app') return ui.ok(`The app is open in your browser: ${await openApp(name, asked)}`);
   if (kind === 'change') return openSite(name, asked.slice(7), { upload: true, inside: Boolean(box.sites?.find((s) => s.host === asked.slice(7))?.inside) });
   if (kind === 'file') return giveFiles(name, lookUp(asked, box), asked);
+  if (kind === 'add') {
+    const { shown, text } = await addFiles(name, box, asked);
+    await answer(name);
+    return ui.ok(`${shown}: ${text}`);
+  }
   const folder = findProject(asked.slice(8), box);
   if (!folder) throw new UserError('There is no such project here.');
   return giveProject(name, folder, asked);
@@ -293,13 +318,24 @@ export async function takeProjectBack(name, as) {
   ui.ok(`${clean(project.repoName)} is out of the sandbox. Your own project did not change.`);
 }
 
+// Beside the attached folders stand links to the files that were copied.
+const SHOW_COPIES = 'mkdir -p "$2" && cp -rsf "$1/." "$2/"';
+async function takeOff(name, given) {
+  await detach(name, given.mounts);
+  // Only links and empty folders are left. "--one-file-system" stays out of anything else.
+  await sbx.script(name, 'rm -rf --one-file-system -- "$1"', [given.to], { root: true, allowFail: true });
+}
+
 // Lets a sandbox read a file or folder of the person. "answer" is the path that Claude asked for, if it did.
 export async function giveFiles(name, input, asked) {
   const box = readyBox(name);
-  const gave = await giveIn(name, box, input);
+  const before = box.files?.find((f) => f.from === realPath(input) && f.mounts?.length);
+  if (before) await takeOff(name, before);
+  const gave = await giveIn(name, box, input, platform, (mounts) => attach(name, mounts));
+  if (gave.mounts.length && gave.isCopied) await sbx.script(name, SHOW_COPIES, [copiesOf(gave.as), gave.to], { root: true });
   updateState((s) => {
     const b = s.sandboxes[name];
-    b.files = [...(b.files || []).filter((f) => f.from !== gave.from && (!asked || f.asked !== asked)), { asked: asked || null, from: gave.from, as: gave.as, to: gave.to, at: new Date().toISOString() }].slice(-200);
+    b.files = [...(b.files || []).filter((f) => f.from !== gave.from && (!asked || f.asked !== asked)), { asked: asked || null, from: gave.from, as: gave.as, to: gave.to, ...(gave.mounts.length ? { mounts: gave.mounts } : {}), at: new Date().toISOString() }].slice(-200);
     if (asked) b.keptFiles = (b.keptFiles || []).filter((k) => k.asked !== asked);
   });
   await answer(name);
@@ -311,6 +347,7 @@ export async function giveFiles(name, input, asked) {
 export async function takeFilesBack(name, as) {
   const given = readyBox(name).files?.find((f) => f.as === as);
   if (!given || !canTakeBack(given)) throw new UserError(`${name} has nothing like that to take back.`, { next: `See what it can read: sandbox permissions ${name}` });
+  if (given.mounts?.length) await takeOff(name, given);
   takeBack(name, given.as);
   updateState((s) => {
     s.sandboxes[name].files = s.sandboxes[name].files.filter((f) => f.as !== as);
@@ -320,10 +357,19 @@ export async function takeFilesBack(name, as) {
   ui.ok(`Claude can't read ${nameOf(given.from)} any more.`);
 }
 
+export async function stopAdding(name, asked) {
+  updateState((s) => {
+    s.sandboxes[name].adds = (s.sandboxes[name].adds || []).filter((a) => a.asked !== asked);
+    settle(s.sandboxes[name], asked);
+  });
+  await answer(name);
+  ui.ok('Claude can\'t add files there any more. What it added stays.');
+}
+
 export async function keepFile(name, asked) {
   const box = readyBox(name);
   const kind = kindOf(asked);
-  const place = kind === 'project' ? findProject(asked.slice(8), box) : kind === 'file' ? lookUp(asked, box) : '';
+  const place = kind === 'project' ? findProject(asked.slice(8), box) : kind === 'file' ? lookUp(asked, box) : kind === 'add' ? lookUp(asked.slice(4), box) : '';
   const isGone = kind !== 'app' && kind !== 'change' && !(place && fs.existsSync(place));
   const isPlain = kind === 'project' && !isGone && !(await isGitProject(place));
   updateState((s) => {
@@ -359,6 +405,7 @@ export async function give(args, options) {
     return void (await giveProject(name, folder, wanted?.asked));
   }
   if (options.back) {
+    if (kindOf(options.back) === 'add') return stopAdding(name, options.back);
     if (kindOf(options.back) !== 'app') return takeFilesBack(name, options.back);
     await closeApp(name, options.back);
     return ui.ok('The app is closed for your browser.');
@@ -393,7 +440,7 @@ export async function changePermissions(name, back = 'finish') {
             }]
           : []),
         ...r.askedFiles.slice(0, 4).flatMap((f) => [
-          ...(f.canGive ? [{ label: f.kind === 'project' ? `Give Claude a copy of ${f.shown}` : f.kind === 'app' ? `Open ${f.shown} in your browser` : `Let Claude read ${f.shown}`, value: () => giveAsked(name, f.asked) }] : []),
+          ...(f.canGive ? [{ label: f.kind === 'project' ? `Give Claude a copy of ${f.shown}` : f.kind === 'app' ? `Open ${f.shown} in your browser` : f.kind === 'add' ? `Let Claude add files to ${f.shown}` : `Let Claude read ${f.shown}`, value: () => giveAsked(name, f.asked) }] : []),
           { label: f.kind === 'app' ? `Keep ${f.shown} closed` : `Keep ${f.shown} to yourself`, value: () => keepFile(name, f.asked) },
         ]),
         {
@@ -418,7 +465,7 @@ export async function changePermissions(name, back = 'finish') {
           },
         },
         ...r.projects.filter((p) => p.as).map((p) => ({ label: `Take out ${p.name}`, value: () => takeProjectBack(name, p.as) })),
-        ...r.files.filter((f) => f.canClose).slice(-6).map((f) => ({ label: `Take back ${f.shown}`, value: () => takeFilesBack(name, f.as) })),
+        ...r.files.filter((f) => f.canClose).slice(-6).map((f) => ({ label: f.canAdd ? `No more files in ${f.shown}` : `Take back ${f.shown}`, value: () => (f.canAdd ? stopAdding(name, f.as) : takeFilesBack(name, f.as)) })),
         ...r.open.filter((s) => s.canClose).map((s) => ({ label: `Close ${s.host}`, value: () => closeSite(name, s.host) })),
         ...r.refused.slice(-6).map((host) => ({ label: `Open ${host} after all`, value: () => openSite(name, host) })),
       ],

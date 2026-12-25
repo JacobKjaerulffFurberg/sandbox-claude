@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ui } from '../ui.mjs';
 import { paths } from '../paths.mjs';
-import { projectRoots, rank } from '../pick.mjs';
+import { projectRoots, rank, readyBox } from '../pick.mjs';
 import { getProfile } from '../profiles.mjs';
 import * as sbx from '../sbx.mjs';
 import { loadState } from '../state.mjs';
@@ -13,7 +13,10 @@ import { usedTogether } from '../projects.mjs';
 import { keeper, portsIn } from '../apps.mjs';
 import { UserError } from '../errors.mjs';
 import { unsentWork } from '../work.mjs';
-import { reach, usualSites } from './permissions.mjs';
+import { hasChanged, isStuck } from '../attach.mjs';
+import { addFiles } from '../adding.mjs';
+import { answersFor, saveAnswers } from '../ask.mjs';
+import { reach, refreshFiles, usualSites } from './permissions.mjs';
 import { whatIs } from '../sites.mjs';
 
 const LOOK_AGAIN = 2000; // how often the log of blocked websites is read
@@ -47,7 +50,7 @@ export async function snapshot(roots, list, work = {}, chat = null, up = null) {
   return {
     project,
     making,
-    current: { name, title: getProfile(seen.profile).title, running, open: seen.open, refused: seen.refused, files: seen.files.map(({ shown, as, canClose }) => ({ shown, as, canClose })), work: work[name] ?? null,
+    current: { name, title: getProfile(seen.profile).title, running, open: seen.open, refused: seen.refused, files: seen.files.map(({ shown, as, canClose, canAdd, isAway }) => ({ shown, as, canClose, ...(canAdd ? { canAdd } : {}), ...(isAway ? { isAway } : {}) })), work: work[name] ?? null,
       projects: seen.projects, wantsToSend: running ? seen.wantsToSend : null, apps: seen.apps.map(({ asked, since, ports }) => ({ asked, since, port: ports[0], isUp: running && (up?.includes(ports[0]) ?? false) })) },
     waiting: waiting.sort((a, b) => a.first - b.first).map(({ first, ...one }) => one),
   };
@@ -59,6 +62,42 @@ async function lookInside(name, work) {
   const box = loadState().sandboxes[name];
   const found = await unsentWork(name, box, 15000).catch(() => null);
   if (found) work[name] = { commits: count(found.ahead), unsaved: count(found.dirty), projects: Object.fromEntries(found.projects.map((p) => [p.as, { commits: count(p.ahead), unsaved: count(p.dirty) }])) };
+}
+
+// More files for a folder that the person has allowed already: this computer gets them without asking again.
+const adding = new Set();
+function addMore(waiting) {
+  for (const { name, host: asked, kind, file } of waiting) {
+    const box = loadState().sandboxes[name];
+    if (kind !== 'add' || !file.canGive || adding.has(name + asked) || !box?.adds?.some((a) => a.asked === asked)) continue;
+    adding.add(name + asked);
+    addFiles(name, box, asked)
+      .then(() => saveAnswers(name, answersFor(readyBox(name), getProfile(box.profile))))
+      .catch(() => {}) // the request stays, and is tried again
+      .finally(() => adding.delete(name + asked));
+  }
+}
+
+// Most programs save a file by putting a new one in its place, and drives come and go. Then it is attached again. Not waited
+// for: a network drive can take long to answer.
+let isMending = false;
+let tries = 0; // that could not attach something
+let mendAgain = 0; // then not every two seconds any more: each try wakes the sandbox
+async function mend(name) {
+  if (isMending || Date.now() < mendAgain) return;
+  isMending = true;
+  try {
+    const files = () => loadState().sandboxes[name]?.files || [];
+    if (!(await hasChanged(files()))) return;
+    await refreshFiles(name);
+    tries = (await isStuck(files())) ? tries + 1 : 0;
+  } catch (error) {
+    if (process.env.SANDBOX_DEBUG) console.error(error);
+    tries += 1; // it is tried before the next message too
+  } finally {
+    if (tries >= 5) [tries, mendAgain] = [0, Date.now() + 60000];
+    isMending = false;
+  }
 }
 
 const changedAt = () => fs.statSync(paths.state, { throwIfNoEntry: false })?.mtimeMs ?? 0;
@@ -91,6 +130,8 @@ export async function watch(args, options) {
       next = await snapshot(roots, list, work, options.chat, apps.up(next?.current?.name));
       // Only right after a fresh list: looking inside a sandbox that has just stopped would start it again.
       const { current } = next;
+      addMore(next.waiting);
+      if (current?.running) mend(current.name);
       // While Claude offers an app, or one is open, the sandbox stays awake for it.
       const wanted = current?.running ? [...next.waiting.filter((w) => w.kind === 'app').map((w) => ({ asked: w.host })), ...current.apps] : [];
       apps.keep(current?.name, [...new Set(wanted.flatMap((a) => portsIn(a.asked)))].sort(), wanted.map((a) => a.since ?? a.asked).join());

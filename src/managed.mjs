@@ -111,9 +111,12 @@ Only what was committed in the projects is here. When the person mentions a file
    "~" is their home folder. A path without it starts in their project. If you don't know the exact name, ask for the folder it is in.
 3. It ends by itself. 0: it prints where to read it, so go on. 1: it prints why not. 2: nobody answered, so say again where to answer, and stop.
 
-You can read what you get, and not change it. To work on a file, copy it into your project first. It is the file as it was at that moment. If they changed it since, or if they said no and now say yes: ask-for-files --again "PATH".
+You can read what you get, and not change it. To work on a file, copy it into your project first. It is theirs itself, not a copy: you see their changes at once, but a program such as a file watcher may not notice them. "Stale file handle" means that they just saved a new version: wait five seconds and read it again. If that doesn't help, or if they said no and now say yes: ask-for-files --again "PATH". An empty or missing /shared folder means that their drive or VPN is off: tell them.
 
-Left out of a folder: links, .git, and files that look like passwords or keys. Left out of the home folder: hidden folders and Library. If the task needs one of those folders, ask for it by its own name. Passwords and keys can't be given.
+To put a file of yours in a folder on their computer or on a shared drive, when they ask for that: add-files "/Volumes/team/reports" out/report.pdf out/data.csv
+Run it in the foreground, with the longest timeout (600000). They allow the folder once. It only adds: when a file with that name is there already, it says so, and you use another name. Not for code in the projects: that goes with ask-to-send.
+
+Left out of a folder: .git, and files that look like passwords or keys. A link that leads out of the folder doesn't work here. Left out of the home folder: hidden folders and Library. If the task needs one of those folders, ask for it by its own name. Passwords and keys can't be given.
 
 ## The panel
 

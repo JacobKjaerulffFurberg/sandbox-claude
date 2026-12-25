@@ -14,7 +14,7 @@ import { UserError, notGit } from '../errors.mjs';
 import { onStop } from '../stop.mjs';
 import { getProfile } from '../profiles.mjs';
 import { createSandbox, teachClaude } from './create.mjs';
-import { forgetSites, giveProject, openAgain } from './permissions.mjs';
+import { forgetSites, giveProject, openAgain, refreshFiles } from './permissions.mjs';
 import { rememberTogether } from '../projects.mjs';
 import { refresh } from './terminal.mjs';
 
@@ -151,7 +151,7 @@ export async function talk(args, options) {
   if (!(Date.now() - box.taughtAt < 10 * 60000)) {
     await refresh(name, box);
     saveSandbox(name, { taughtAt: Date.now() });
-  }
+  } else await refreshFiles(name);
   saveSandbox(name, { openedAt: new Date().toISOString() });
   emit({ is: 'in', name });
 

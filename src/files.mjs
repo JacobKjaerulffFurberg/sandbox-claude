@@ -1,6 +1,6 @@
-// Files that a person gives to a sandbox. The sandbox never sees a folder of this computer itself. It gets a picture of the
-// files as they are now, in the one folder that it can read and not change (the copy that it was made from). On a Mac that
-// takes no time and no space, whatever the size: the disk keeps one copy of the data until one of the two changes.
+// Files that a person gives to a sandbox. They are attached (attach.mjs): nothing is copied, and Claude sees them as they are
+// now. Only what Docker can't attach, or a folder with things to leave out in very many places, is given in another way: put
+// in the one folder that the sandbox can read and not change, the copy that it was made from.
 // What a sandbox asks for is only a path, and a path from there can be anything: it is looked up and checked here, shown
 // to the person, and given only after their yes.
 import fs from 'node:fs';
@@ -15,11 +15,14 @@ import { clean, plural } from './text.mjs';
 import { UserError } from './errors.mjs';
 import { platform } from '../platform/index.mjs';
 import { tilde } from './self.mjs';
+import { SHARED, numberOf } from './attach.mjs';
 
 const MOST = 500000; // files
+const LONGEST = 60000; // for looking through a folder. A network drive can be slow
+const ATTACHED = 100; // files and folders, for a folder that has things to leave out in many places
 const GIVEN = '.given'; // in the folder that the sandbox can read
 const INSIDE = `/run/sandbox/source/${GIVEN}`; // the same folder, as the sandbox sees it
-// Where the disk can't do it at once, the data is really copied. Then a file that is too big is left out.
+// Only what can't be attached and is on another disk is really copied. Then a file that is too big is left out.
 const REAL_COPY = { file: 200e6, all: 2e9 };
 // These hold keys, passwords for servers, or what a browser keeps. They are never given, and left out of a folder.
 const PRIVATE = new Set(['.git', '.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker']);
@@ -58,7 +61,7 @@ export function askedPath(host) {
   }
   return Buffer.from(bytes).toString('utf8') || null;
 }
-export const kindOf = (asked) => /^(project|app|send|change):/.exec(asked)?.[1] ?? 'file';
+export const kindOf = (asked) => /^(project|app|send|change|add):/.exec(asked)?.[1] ?? 'file';
 export const fileKey = (asked) => `files-${createHash('sha256').update(asked).digest('hex').slice(0, 20)}`;
 
 const inside = (file, folder) => {
@@ -100,8 +103,8 @@ export function describe(asked, box) {
   return { shown, about: found.isDirectory() ? 'A whole folder' : `File, ${size(found.size)}`, canGive: true, warning: warningFor(file, box) ?? undefined };
 }
 
-// Looks at everything in a file or folder, and plans what to give. Links are left out: they could lead anywhere. A folder
-// with nothing to leave out is one item, however much is in it, because the disk can take it as a whole.
+// Looks at everything in a file or folder, and plans what to give. A folder with nothing to leave out is one item, however
+// much is in it. Links are no reason to leave something out: in the sandbox, they can only lead to what is there.
 async function plan(top) {
   const own = real(paths.root);
   const isHome = top === home();
@@ -109,17 +112,20 @@ async function plan(top) {
   const folders = [];
   const left = { secret: [], programs: [], closed: [], away: [] };
   let count = 0;
+  const until = Date.now() + LONGEST;
   const visit = (one, found, disk) => {
     const near = path.relative(top, one);
     const name = path.basename(one);
     if (one === own || (isHome && path.dirname(one) === top && ofPrograms(name))) return left.programs.push(near), false;
-    if (one !== top && (found.isSymbolicLink() || isPrivate(one) || hidesLogin(one))) return left.secret.push(near), false;
-    const item = { from: one, to: path.relative(path.dirname(top), one), size: found.size, disk: found.dev, isFolder: found.isDirectory() };
+    if (found.isSymbolicLink()) return true;
+    if (one !== top && (isPrivate(one) || hidesLogin(one))) return left.secret.push(near), false;
+    const item = { from: one, to: path.relative(path.dirname(top), one), size: found.size, disk: found.dev, isFolder: found.isDirectory(), isAsOne: found.dev === disk && !(found.isFile() && found.size > 0 && found.blocks === 0) };
     if (!item.isFolder) {
       if (!found.isFile()) return false;
       if (++count > MOST) throw new UserError(`${nameOf(top)} has more than ${MOST.toLocaleString('en-US')} files.`, { next: 'Ask for a smaller folder in it.' });
+      if (Date.now() > until) throw new UserError(`Looking through ${nameOf(top)} for passwords takes too long.`, { next: 'Ask for a smaller folder in it.' });
       items.push(item);
-      return found.dev === disk && !(item.mayBeAway = found.size > 0 && found.blocks === 0);
+      return true;
     }
     let children;
     try {
@@ -129,7 +135,7 @@ async function plan(top) {
     }
     const start = items.length;
     const inFolders = folders.push(item.to);
-    let isWhole = found.dev === disk;
+    let isWhole = true;
     item.size = 0;
     for (const child of children) {
       const file = path.join(one, child);
@@ -139,16 +145,12 @@ async function plan(top) {
     if (!isWhole) return false;
     const inside = items.splice(start);
     folders.length = inFolders - 1;
-    items.push({ ...item, count: inside.reduce((sum, i) => sum + (i.count ?? 1), 0), size: inside.reduce((sum, i) => sum + i.size, 0) });
+    items.push({ ...item, isAsOne: item.isAsOne && inside.every((i) => i.isAsOne), count: inside.reduce((sum, i) => sum + (i.count ?? 1), 0), size: inside.reduce((sum, i) => sum + i.size, 0) });
     return true;
   };
   const found = fs.lstatSync(top);
   visit(top, found, found.dev);
-  // Files in iCloud that are not on this computer right now take no space on it. Reading one would download it.
-  const maybe = items.filter((one) => one.mayBeAway).map((one) => one.from);
-  const away = new Set(maybe.length ? await platform.onlyInCloud(maybe) : []);
-  left.away = [...away].map((one) => path.relative(top, one));
-  return { items: items.filter((one) => !away.has(one.from)), folders, left };
+  return { items, folders, left };
 }
 
 // The files in a folder, for when the disk can't take it as a whole. Its folders are made here.
@@ -159,7 +161,9 @@ function filesIn(folder, target) {
     const from = path.join(one.parentPath, one.name);
     const to = path.join(folder.to, path.relative(folder.from, from));
     if (one.isDirectory()) fs.mkdirSync(path.join(target, to), { recursive: true });
-    return one.isFile() ? [{ from, to, size: fs.lstatSync(from).size, disk: folder.disk }] : [];
+    if (!one.isFile()) return [];
+    const found = fs.lstatSync(from);
+    return [{ from, to, size: found.size, disk: found.dev, isAsOne: !(found.size > 0 && found.blocks === 0) }];
   });
 }
 
@@ -175,7 +179,12 @@ async function place({ items, folders }, target, disks) {
     there.push(...mine.filter((_, i) => !failed.has(i)));
     return all.filter((one) => one.disk !== disk || failed.has(mine.indexOf(one)));
   };
-  let rest = await share(items);
+  let wanted = items.flatMap((one) => (one.isFolder && !one.isAsOne ? filesIn(one, target) : [one]));
+  // Files in iCloud that are not on this computer right now take no space on it. Reading one would download it.
+  const maybe = wanted.filter((one) => !one.isAsOne && !one.isFolder).map((one) => one.from);
+  const away = new Set(maybe.length ? await disks.onlyInCloud(maybe) : []);
+  wanted = wanted.filter((one) => !away.has(one.from));
+  let rest = await share(wanted);
   if (rest.some((one) => one.isFolder)) rest = await share(rest.flatMap((one) => (one.isFolder ? filesIn(one, target) : [one])));
   const [big, gone] = [[], []];
   let room = REAL_COPY.all;
@@ -187,7 +196,7 @@ async function place({ items, folders }, target, disks) {
     room -= one.size;
     await fs.promises.copyFile(one.from, path.join(target, one.to)).then(() => there.push(one), () => gone.push(one));
   }
-  return { there, big, gone };
+  return { there, big, gone, away: [...away] };
 }
 
 // Deleting many files takes a while. So they first leave the folder that the sandbox can read, which is instant, and
@@ -211,7 +220,8 @@ export function takeAllBack(name) {
 }
 
 // Gives a file or folder to the sandbox. The same one again replaces what was there.
-export async function giveIn(name, box, input, disks = platform) {
+// "attach" attaches a list of { from, to } and returns the ones that worked. Without it, everything is copied.
+export async function giveIn(name, box, input, disks = platform, attach = null) {
   const file = real(input);
   const shown = nameOf(file);
   if (!fs.existsSync(file)) throw new UserError(`There is no such file: ${shown}`);
@@ -231,17 +241,31 @@ export async function giveIn(name, box, input, disks = platform) {
   const all = path.join(staging, GIVEN);
   fs.mkdirSync(all, { recursive: true, mode: 0o700 });
   const fresh = fs.mkdtempSync(path.join(all, '.new-'));
+  // In the sandbox, paths are always written with "/".
+  const placeOf = (one) => ({ from: one.from, ...(one.isFolder ? {} : { ino: numberOf(fs.statSync(one.from, { bigint: true })) }), to: [SHARED, as, ...one.to.split(path.sep).slice(1)].join('/') });
+  const attachAll = async (some) => {
+    const good = new Set((some.length && attach ? await attach(some.map(placeOf)) : []).map((m) => m.from));
+    return some.filter((one) => good.has(one.from));
+  };
   try {
-    const { there, big, gone } = await place({ items, folders }, fresh, disks);
+    const here = fs.statSync(staging).dev;
+    const whole = items.length <= ATTACHED ? items : items.filter((one) => one.isFolder || one.disk !== here);
+    const live = whole.length <= ATTACHED ? await attachAll(whole) : [];
+    const { there, big, gone, away } = await place({ items: items.filter((one) => !live.includes(one)), folders }, fresh, disks);
+    left.away = away.map((one) => path.relative(file, one));
+    const isCopied = there.length > 0;
+    there.push(...live);
     const names = (files) => files.map((one) => path.relative(path.basename(file), one.to) || base);
     if (!there.length) throw new UserError(`Nothing in ${shown} could be given.`, { next: left.away.length ? 'It is in iCloud, and not on this computer. Open it once in Finder, then try again.' : big.length ? 'It is too big to copy.' : left.closed.length ? 'Your computer does not let Claude read it. In System Settings, look at Privacy & Security, Files & Folders.' : 'Is it empty?' });
     const target = path.join(all, as);
     moveOut(target);
-    platform.unlock(path.join(fresh, path.basename(file)));
-    fs.renameSync(path.join(fresh, path.basename(file)), target);
-    const out = [['may hold a password, or lead elsewhere', left.secret], ['belong to programs', left.programs], ['are in iCloud and not on this computer', left.away], ['are too big to copy', names(big)], ['could not be read', [...left.closed, ...names(gone)]]].filter(([, files]) => files.length);
+    if (isCopied) {
+      platform.unlock(path.join(fresh, path.basename(file)));
+      fs.renameSync(path.join(fresh, path.basename(file)), target);
+    }
+    const out = [['may hold a password', left.secret], ['belong to programs', left.programs], ['are in iCloud and not on this computer', left.away], ['are too big to copy', names(big)], ['could not be read', [...left.closed, ...names(gone)]]].filter(([, files]) => files.length);
     const sum = (what) => there.reduce((total, one) => total + what(one), 0);
-    return { from: file, as, to: `${INSIDE}/${as}`, count: sum((one) => one.count ?? 1), size: size(sum((one) => one.size)), left: out.map(([why, files]) => ({ why, files: files.map(clean) })), shown };
+    return { from: file, as, to: `${live.length ? SHARED : INSIDE}/${as}`, mounts: live.map(placeOf), isCopied, count: sum((one) => one.count ?? 1), size: size(sum((one) => one.size)), left: out.map(([why, files]) => ({ why, files: files.map(clean) })), shown };
   } finally {
     moveOut(fresh);
     emptyTrash();
@@ -249,7 +273,9 @@ export async function giveIn(name, box, input, disks = platform) {
 }
 
 // Whether it can be taken back. Until 2026-12-22, files were copied into the sandbox itself, and those stay there.
-export const canTakeBack = (given) => given.to === `${INSIDE}/${given.as}`;
+export const canTakeBack = (given) => [INSIDE, SHARED].some((place) => given.to === `${place}/${given.as}`);
+// Files that were copied, seen beside the attached folders.
+export const copiesOf = (as) => `${INSIDE}/${as}`;
 export function takeBack(name, as) {
   moveOut(path.join(stagingPath(name), GIVEN, as));
   emptyTrash();

@@ -14,6 +14,7 @@ export const COMMANDS = {
   'ask-for-files': read('ask-for-files.sh'),
   'ask-for-project': read('ask-for-files.sh'),
   'ask-to-send': read('ask-to-send.sh'),
+  'add-files': read('add-files.sh'),
   'show-app': read('show-app.sh'),
   'keep-running': read('keep-running.sh'),
   runc: read('runc.py'), // not for Claude: Docker finds it before its own, so containers can use the allowed websites
@@ -37,6 +38,7 @@ export const answersFor = (box, profile) =>
     ...(box.sites || []).flatMap((s) => [[s.host, 'yes'], ...(s.access === 'full' ? [[fileKey(`change:${s.host}`), 'yes']] : [])]),
     // The time makes the same file, given again, a new answer.
     ...(box.files || []).flatMap((f) => (f.asked ? [[fileKey(f.asked), `yes ${Date.parse(f.at)} ${f.to}`]] : [])),
+    ...(box.adds || []).map((a) => [fileKey(a.asked), `${a.isAll ? 'yes' : 'part'} ${Date.parse(a.at)} ${a.text}`]),
     ...projectsOf(box).flatMap((p) => (p.asked ? [[fileKey(p.asked), `yes ${Date.parse(p.at)} ${p.vmPath}`]] : [])),
     // A website that is open to change things: an older "only read" doesn't count any more.
     ...(box.keptFiles || []).filter((k) => !(box.sites || []).some((s) => s.access === 'full' && k.asked === `change:${s.host}`)).map((k) => [fileKey(k.asked), `${k.isGone ? 'gone' : k.isPlain ? 'plain' : 'no'} ${Date.parse(k.at)}`]),

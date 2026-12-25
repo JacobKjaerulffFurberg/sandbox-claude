@@ -12,7 +12,7 @@ import { getTools } from '../config.mjs';
 import { platform } from '../../platform/index.mjs';
 import { createSandbox, teachClaude } from './create.mjs';
 import { describeWork } from './list.mjs';
-import { changePermissions, openAgain, reach, refreshInside, usualSites } from './permissions.mjs';
+import { changePermissions, openAgain, reach, refreshFiles, refreshInside, usualSites } from './permissions.mjs';
 import { remove } from './remove.mjs';
 import { send } from './send.mjs';
 
@@ -39,6 +39,7 @@ export async function pickSandbox(target, options, command) {
 // An older sandbox gets today's rules and answers before it is opened again. A new one just got them.
 export async function refresh(name, box) {
   await sbx.requireSafeSetup();
+  await refreshFiles(name).catch(() => {});
   await teachClaude(name, box, getProfile(box.profile));
   await refreshInside(name).catch(() => {}); // it stays as it was
 }

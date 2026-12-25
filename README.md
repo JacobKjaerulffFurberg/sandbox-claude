@@ -90,6 +90,7 @@ You don't set anything up in advance. Just say it:
 | You say | Then |
 |---|---|
 | "Look at the screenshot on my desktop" | Claude asks for the file, and can read it after your yes |
+| "Read the specs on the shared drive" | The same, without a copy |
 | "Also look at shop-api" | Claude asks for that project, and gets a copy of its own to read and work in |
 | "Run the app so I can see it" | Claude starts it, and the panel has a button that opens it in your browser |
 | "Make a pull request" | The panel shows the work, with one button to send it |
@@ -231,8 +232,10 @@ If you see a message about `sbx policy approval`, don't use it. It skips the che
 
 - **Only committed files are copied.** `.env` files and other ignored files never enter the sandbox. Secrets that you *committed* do.
 - **Claude needs another file?** Mention it in the chat, and Claude asks for it. It can be anything of yours, also your whole home folder: then the panel shows a warning first. Did you say no by mistake? Tell Claude that it can have it.
-- **What stays out:** keys, passwords and what browsers keep can't be given. In a folder, files that look like that are left out, with links and `.git`. Your home folder comes without `Library` (on Windows `AppData`) and hidden folders. Claude can ask for one of those by name.
-- **Big folders are fine.** On a Mac, giving a file takes almost no time and no space, also for a 20 GB file or 100,000 small ones. Claude sees the files as they were at that moment. On Windows, a file of more than 1 GB was given in a second too, if it is on the same disk as your home folder. But there, Claude can also see what you change in that file later. Click the switch to take them back.
+- **What stays out:** keys, passwords and what browsers keep can't be given. In a folder, files that look like that are left out, with `.git`. Your home folder comes without `Library` (on Windows `AppData`) and hidden folders. Claude can ask for one of those by name.
+- **Nothing is copied.** Claude reads the file or folder itself, read-only, so size doesn't matter and later changes show within seconds. That goes for shared and network drives too. Click the switch to take something back.
+- **Shared drives:** is the drive or your VPN off? The panel says so, and the folder comes back with your next message after it is on again. To eject a USB drive, take the folder back first. Choose a small folder: Claude can read everything in it, and what you put in there later too, also a file with a password.
+- **Files for a shared folder:** ask for it, for example `Put the report in /Volumes/team/reports`. You allow that folder once. Claude can then add new files, but never change or delete one.
 - **Uncommitted work inside the sandbox is never sent.** Ask Claude to commit it.
 - **Website blocked?** Answer in the `/sandbox` panel. Allow it only if you know the website and why Claude needs it.
 - **Claude did not go on?** It waits nine minutes for an answer. After that, type `Try again` in its chat.

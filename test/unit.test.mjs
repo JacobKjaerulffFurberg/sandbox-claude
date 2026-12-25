@@ -31,6 +31,8 @@ const { getTools } = await import('../src/config.mjs');
 const { reader, stepOf } = await import('../src/commands/talk.mjs');
 const { forgetSites, typedPath, usualSites } = await import('../src/commands/permissions.mjs');
 const { plan } = await import('../src/commands/setup.mjs');
+const { hasChanged, isStuck } = await import('../src/attach.mjs');
+const { isPlainName, whyNotAdd } = await import('../src/adding.mjs');
 const { askedPath, canTakeBack, kindOf, describe, giveIn, isPrivate, lookUp, takeAllBack, takeBack, warningFor, whyNot } = await import('../src/files.mjs');
 const { paths } = await import('../src/paths.mjs');
 const { forgetName, launcherPath, withRealName } = await import('../src/self.mjs');
@@ -475,7 +477,7 @@ test('a folder is given at once, whatever its size, without keys and links, and 
   const gave = await giveIn(name, box, desk);
   assert.ok(Date.now() - started < 3000 && before - free() < 5e9, 'it was really copied');
   assert.deepEqual([gave.to, gave.count, gave.size], ['/run/sandbox/source/.given/desk', 2, '20.0 GB']);
-  assert.deepEqual(gave.left.map((l) => l.files.sort().join()), ['.ssh,id_rsa,link']);
+  assert.deepEqual(gave.left.map((l) => l.files.sort().join()), ['.ssh,id_rsa']);
   const there = path.join(stagingPath(name), '.given');
   assert.deepEqual(fs.readdirSync(there), ['desk']);
   assert.deepEqual(fs.readdirSync(path.join(there, 'desk'), { recursive: true }).sort(), ['film.mov', 'sub', 'sub/-C']);
@@ -528,6 +530,56 @@ test('a whole home folder: 20,000 files at once, without the folders of programs
     process.env.HOME = old;
     flag('nouchg');
   }
+});
+
+test('files and folders are attached instead of copied, without the keys in them', async () => {
+  const name = 'live-ab23';
+  fs.mkdirSync(path.join(stagingPath(name), '.git'), { recursive: true });
+  const top = path.join(temp, 'live');
+  for (const file of ['a.txt', '.env', 'sub/deep/b.txt', 'mixed/c.txt', 'mixed/.ssh/key', 'mixed/fine/d.txt']) {
+    fs.mkdirSync(path.dirname(path.join(top, file)), { recursive: true });
+    fs.writeFileSync(path.join(top, file), 'x');
+  }
+  const box = { repoPath: '/elsewhere' };
+  const { platform } = await import('../platform/index.mjs');
+  const gave = await giveIn(name, box, top, platform, async (all) => all);
+  assert.deepEqual([gave.to, gave.count, gave.isCopied], ['/shared/live', 4, false]);
+  assert.deepEqual(gave.mounts.map((m) => m.to).sort(), ['/shared/live/a.txt', '/shared/live/mixed/c.txt', '/shared/live/mixed/fine', '/shared/live/sub']);
+  assert.ok(!fs.existsSync(path.join(stagingPath(name), '.given/live')));
+  // A program that saves by putting a new file in its place, a file that is gone, and one that became a link.
+  const one = path.join(fs.realpathSync.native(top), 'a.txt');
+  const files = [{ mounts: gave.mounts }];
+  assert.equal(await hasChanged(files), false);
+  fs.writeFileSync(one, 'y'); // the same file, so nothing to do
+  assert.equal(await hasChanged(files), false);
+  fs.writeFileSync(`${one}.new`, 'z');
+  fs.renameSync(`${one}.new`, one);
+  assert.equal(await hasChanged(files), true);
+  fs.rmSync(one);
+  assert.deepEqual([await hasChanged(files), await hasChanged([{ ...files[0], isAway: true }])], [true, false]);
+  if (process.platform !== 'win32') {
+    fs.symlinkSync('/etc/hosts', one);
+    assert.equal(await hasChanged([{ ...files[0], isAway: true }]), false);
+    fs.rmSync(one);
+  }
+  fs.writeFileSync(one, 'back');
+  assert.equal(await hasChanged([{ ...files[0], isAway: true }]), true);
+  assert.equal(await isStuck([{ ...files[0], isAway: true }]), false); // a newer one, so it is only not attached yet
+  const same = [{ isAway: true, mounts: gave.mounts.filter((m) => m.from !== one) }];
+  assert.deepEqual([await isStuck(same), await isStuck([{ mounts: same[0].mounts }])], [true, false]);
+  const clean = await giveIn(name, box, path.join(top, 'sub'), platform, async (all) => all);
+  assert.deepEqual([clean.mounts.map((m) => m.to), clean.isCopied, fs.existsSync(path.join(stagingPath(name), '.given/sub'))], [['/shared/sub'], false, false]);
+  const failed = await giveIn(name, box, path.join(top, 'sub'), platform, async () => []); // Docker could not attach it
+  assert.deepEqual([failed.to, failed.count, failed.mounts], ['/run/sandbox/source/.given/sub', 1, []]);
+});
+
+test('files can only be added where that starts nothing, under a plain name', () => {
+  const home = fs.realpathSync.native(os.homedir());
+  for (const folder of ['', '..', '.config', 'Library/LaunchAgents', 'AppData/Roaming/x', '.ssh', 'code/app/.git/hooks']) assert.ok(whyNotAdd(path.join(home, folder)), folder);
+  for (const folder of ['Desktop', 'code/reports']) assert.equal(whyNotAdd(path.join(home, folder)), null, folder);
+  if (process.platform !== 'win32') for (const folder of ['/etc', '/usr/local/lib', '/Applications']) assert.ok(whyNotAdd(folder), folder);
+  for (const name of ['report.pdf', 'Skærm 1.png', 'a-b_c (2).txt']) assert.ok(isPlainName(name), name);
+  for (const name of ['../x', 'a/b', 'a\\b', '.zshrc', 'con.txt', 'x:y', 'a\nb', 'x.', 'desktop.ini', 'a\u202eb', '..']) assert.ok(!isPlainName(name), name);
 });
 
 test('where a disk or Windows can only share files, not folders, everything still arrives', async () => {

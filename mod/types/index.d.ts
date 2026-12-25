@@ -2,9 +2,9 @@ export type Site = { host: string; access: string; canClose: boolean; inside?: s
 // A file on this computer that Claude asks for. "shown" is where it really is. "warning" is what to know before a yes.
 export type Asked = { shown: string; about: string; canGive: boolean; warning?: string }
 // A closed website that the sandbox tried to reach. With "file", "host" is what Claude asked for: the path of a file, another
-// project ("project:shop-api"), or an app to look at ("app:3000,4000").
+// project ("project:shop-api"), an app to look at ("app:3000,4000"), or a folder to add files to ("add:/Volumes/team").
 // "change": Claude wants to send data there too. "isOpen": it can read there already.
-export type Request = { name: string; host: string; kind?: 'file' | 'project' | 'app'; file?: Asked; about?: string | null; inside?: boolean; change?: boolean; isOpen?: boolean }
+export type Request = { name: string; host: string; kind?: 'file' | 'project' | 'app' | 'add'; file?: Asked; about?: string | null; inside?: boolean; change?: boolean; isOpen?: boolean }
 export type Work = { commits: number; unsaved: number }
 // A Git project that Claude has a copy of. "as" is empty for the one that the sandbox was made for.
 export type Project = { as: string; name: string; from: string; branch: string; hasServer: boolean }
@@ -14,8 +14,9 @@ export type Current = {
   running: boolean
   open: Site[]
   refused: string[]
-  // The files that the person lets Claude read. "as" is their name in the sandbox.
-  files: { shown: string; as: string; canClose: boolean }[]
+  // The files that the person lets Claude read. "as" is their name in the sandbox. "canAdd": a folder that Claude can only
+  // add files to. "isAway": it is on a drive that is gone now.
+  files: { shown: string; as: string; canClose: boolean; canAdd?: boolean; isAway?: boolean }[]
   // What is not sent yet. Null as long as it is not known.
   work: (Work & { projects: Record<string, Work> }) | null
   projects: Project[]

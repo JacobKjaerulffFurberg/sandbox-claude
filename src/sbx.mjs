@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { OWN_NETWORK, closedWithout } from './network.mjs';
 import { GIT_SITES } from './sites.mjs';
 import { run } from './proc.mjs';
@@ -25,8 +26,29 @@ export async function create({ name, source, deny }) {
   return sbx(['create', '--clone', '--no-progress', '--no-input', '--skills', 'off', ...denied, '--name', name, 'claude', source], { timeout: 420000, env });
 }
 
-export const exec = (name, command, { root = false, input, ...options } = {}) =>
-  sbx(['exec', '--no-progress', ...(input === undefined ? [] : ['-i']), ...(root ? ['-u', 'root'] : []), name, ...command], { input, ...options });
+// Folders of this computer that are attached to the sandbox. See attach.mjs.
+export const mount = (name, { from, to }) => sbx(['mount', name, `${from}:${to}:ro`], { allowFail: true });
+export const umount = (name, { from, to }) => sbx(['umount', name, `${from}:${to}`], { allowFail: true });
+
+// While an attached folder is gone, Docker Sandboxes refuses every command. So it is taken off, and the command runs again.
+const isLost = (result) => result?.code !== 0 && /cannot restore mount/.test(result?.stderr);
+async function takeOffLost(name) {
+  const gone = ((await inspect(name)).runtime_mounts || []).filter((m) => !fs.existsSync(m.host_path));
+  await Promise.all(gone.map((m) => umount(name, { from: m.host_path, to: m.container_target })));
+  return gone.length > 0;
+}
+
+export async function exec(name, command, { root = false, input, ...options } = {}) {
+  const go = () => sbx(['exec', '--no-progress', ...(input === undefined ? [] : ['-i']), ...(root ? ['-u', 'root'] : []), name, ...command], { input, ...options });
+  let result;
+  try {
+    result = await go();
+  } catch (error) {
+    if (isLost(error.result) && (await takeOffLost(name))) return go();
+    throw error;
+  }
+  return isLost(result) && (await takeOffLost(name)) ? go() : result;
+}
 
 // The script is a fixed string. Values are passed as $1, $2 ... and never pasted into it.
 export const script = (name, text, args = [], options) => exec(name, ['bash', '-c', text, 'sandbox', ...args], options);

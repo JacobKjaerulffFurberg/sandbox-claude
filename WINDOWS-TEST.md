@@ -38,6 +38,7 @@ Claude can help. Clone this project on the PC, open Claude Code in that folder, 
 
 ## Good to know
 
-- A given file is a second name for the same file (a hard link). The sandbox can't change it, but it can see what you change in it later. A file on another disk is really copied, and left out if it is more than 200 MB.
+- **Not tried on Windows yet:** files and folders are attached instead of copied since 2026-12-25. Try a folder on `C:`, one on a network drive (`Z:\specs`) and one written as `\\server\share\specs`, and `add-files` for a shared folder. If Docker can't attach one, the files are given in the old way, and then a file on another disk of more than 200 MB is left out.
+- In the old way, a given file on the same disk is a second name for the same file (a hard link). The sandbox can't change it, but it can see what you change in it later.
 - **Stop** (step 8) is the most likely to fail. Windows ends a program at once, so the part that stops Claude in the sandbox may not get its turn.
 - Two things are not in the steps, and not tried either: the windows to choose a file or folder, and pushing to GitHub.

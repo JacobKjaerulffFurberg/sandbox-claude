@@ -412,17 +412,59 @@ try {
     ok(picked.code === 0, 'the person could not pick a file', picked.all);
     const told = await Promise.all(answers);
     ok(told.map((r) => r.code).join() === '0,0,1,1,1' && /keeps/.test(told[3].stdout) && /There is no nope\.txt/.test(told[4].stdout), 'Claude was not told', told.map((r) => r.stdout).join('\n'));
-    const { stdout } = await sbx.script(strict.name, 'cd /run/sandbox/source/.given && find . ! -type d | LC_ALL=C sort && md5sum < "my pics/a b.png" ');
-    ok(stdout.startsWith('./a b.png\n./my pics/a b.png\n./my pics/sub/-C\n./not committed.txt\n') && stdout.includes(createHash('md5').update(picture).digest('hex')), 'the wrong files arrived', stdout);
+    const { stdout } = await sbx.script(strict.name, 'cd /shared && find . ! -type d | LC_ALL=C sort && cat "my pics/sub/-C" && md5sum < "my pics/a b.png" ');
+    ok(stdout.startsWith('./a b.png\n./my pics/a b.png\n./my pics/sub/-C\n./not committed.txt\ndash') && stdout.includes(createHash('md5').update(picture).digest('hex')), 'the wrong files arrived', stdout);
     ok(!(await waiting()).length && (await ask(folder)).code === 0 && (await ask(odd)).code === 1, 'it asks again after an answer');
     fs.writeFileSync(odd, 'newer');
     const again = ask('--again', odd); // the person said no, and now says yes
     for (let i = 0; i < 40 && !(await waiting()).length; i++);
-    ok((await give(odd)).code === 0 && (await again).code === 0 && (await sbx.script(strict.name, 'cat /run/sandbox/source/.given/Sk*')).stdout === 'newer', 'the newer file did not arrive');
-    const write = await sbx.script(strict.name, 'cd /run/sandbox/source/.given; mount -o remount,rw /run/sandbox/source 2>/dev/null; echo x > new; echo x >> "my pics/a b.png"; rm "my pics/a b.png"; chmod 777 "my pics"', [], { root: true, allowFail: true });
-    ok(write.code !== 0 && fs.readFileSync(path.join(desk, 'my pics', 'a b.png')).equals(picture) && (await sbx.script(strict.name, 'md5sum < "/run/sandbox/source/.given/my pics/a b.png"; ls -A /run/sandbox/source/.given')).stdout.startsWith(createHash('md5').update(picture).digest('hex')), 'the sandbox could change a file', write.stderr);
+    ok((await give(odd)).code === 0 && (await again).code === 0 && (await sbx.script(strict.name, 'cat /shared/Sk*')).stdout === 'newer', 'the newer file did not arrive');
+    const write = await sbx.script(strict.name, 'cd /shared; mount -o remount,rw,bind "/shared/my pics/a b.png" 2>/dev/null; echo x >> "my pics/a b.png"; rm "my pics/a b.png"; chmod 777 "my pics"; mount -o remount,rw,bind "/shared/my pics/sub" 2>/dev/null; echo x > "/shared/my pics/sub/-C"', [], { root: true, allowFail: true });
+    ok(write.code !== 0 && fs.readFileSync(path.join(desk, 'my pics/sub/-C'), 'utf8') === 'dash' && fs.readFileSync(path.join(desk, 'my pics', 'a b.png')).equals(picture) && (await sbx.script(strict.name, 'md5sum < "/shared/my pics/a b.png"')).stdout.startsWith(createHash('md5').update(picture).digest('hex')), 'the sandbox could change a file', write.stderr);
     const back = await cli(['give', strict.name, '--back=my pics']);
-    ok(back.code === 0 && (await sbx.script(strict.name, 'ls /run/sandbox/source/.given')).stdout.split('\n').every((f) => f !== 'my pics') && fs.existsSync(path.join(desk, 'my pics', 'a b.png')) && !(await waiting()).length, 'it could not be taken back', back.all);
+    ok(back.code === 0 && (await sbx.script(strict.name, 'ls /shared')).stdout.split('\n').every((f) => f !== 'my pics') && fs.existsSync(path.join(desk, 'my pics', 'a b.png')) && !(await waiting()).length, 'it could not be taken back', back.all);
+    // A folder is attached: no copy, later changes show, and when it is gone, the sandbox still works.
+    const live = path.join(desk, 'team');
+    fs.mkdirSync(path.join(live, 'in'), { recursive: true });
+    fs.writeFileSync(path.join(live, 'in', 'a.txt'), 'one');
+    ok((await cli(['give', strict.name, live])).code === 0, 'a folder could not be attached');
+    fs.writeFileSync(path.join(live, 'in', 'a.txt'), 'two');
+    const read = () => sbx.script(strict.name, 'cat /shared/team/in/a.txt', [], { allowFail: true });
+    ok((await read()).stdout === 'two', 'a later change does not show');
+    fs.renameSync(live, `${live}-gone`);
+    ok((await sbx.script(strict.name, 'echo still here')).stdout.trim() === 'still here' && (await read()).code !== 0, 'the sandbox stopped working without the folder');
+    fs.renameSync(`${live}-gone`, live);
+    // An editor saves by putting a new file in its place. The program behind the panel attaches that one.
+    const note = path.join(desk, 'note.txt');
+    fs.writeFileSync(note, 'old');
+    ok((await cli(['give', strict.name, note])).code === 0, 'a file could not be attached');
+    const watcher = spawn(process.execPath, [CLI, 'watch', p.folder], { stdio: ['ignore', 'pipe', 'ignore'] });
+    watcher.stdout.resume();
+    let now = '';
+    const saves = ['first', 'second', 'third', 'fourth']; // each one right after the one before is seen
+    for (const text of saves) {
+      fs.writeFileSync(`${note}.tmp`, text);
+      fs.renameSync(`${note}.tmp`, note);
+      for (const start = Date.now(); now !== text && Date.now() - start < 15000; ) now = (await sbx.script(strict.name, 'cat /shared/note.txt; sleep .3', [], { allowFail: true })).stdout;
+      if (now !== text) break;
+    }
+    watcher.kill();
+    ok(now === saves.at(-1), 'a saved file did not come back by itself', now);
+    // New files for a folder of the person: asked once, never over a file that is there, and only plain names.
+    const add = (script) => sbx.script(strict.name, `mkdir -p /tmp/out && cd /tmp/out && ${script}`, [live], { allowFail: true });
+    const first = add('printf new > r.txt; printf x > .hidden; add-files "$1" r.txt .hidden');
+    let offer = [];
+    for (let i = 0; i < 40 && !offer.length; i++) offer = await waiting();
+    ok(offer[0]?.kind === 'add' && offer[0].file.canGive && !fs.existsSync(path.join(live, 'r.txt')), 'the panel does not ask before adding', JSON.stringify(offer));
+    const yes = await give(offer[0].host);
+    const end = await first;
+    ok(yes.code === 0 && fs.readFileSync(path.join(live, 'r.txt'), 'utf8') === 'new' && !fs.existsSync(path.join(live, '.hidden')) && end.code === 1 && /Added: r\.txt/.test(end.stdout), 'the file was not added', yes.all + end.stdout);
+    const over = add('printf other > r.txt; add-files "$1" r.txt');
+    offer = [];
+    for (let i = 0; i < 40 && !offer.length; i++) offer = await waiting();
+    await give(offer[0].host);
+    ok((await over).code === 1 && fs.readFileSync(path.join(live, 'r.txt'), 'utf8') === 'new', 'a file was replaced', (await over).stdout);
+    ok((await cli(['give', strict.name, '--back=team'])).code === 0 && (await cli(['give', strict.name, `--back=add:${live}`])).code === 0 && (await read()).code !== 0 && fs.existsSync(path.join(live, 'in', 'a.txt')), 'it could not be taken back');
     // The home folder itself can be given. The unit tests do that with a made-up one, never with the real one.
     const all = await cli(['give', strict.name, path.dirname(os.homedir())]);
     ok(all.code === 1 && /was not given/.test(all.all), 'more than the home folder was given', all.all);

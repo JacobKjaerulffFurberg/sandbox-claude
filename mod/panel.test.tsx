@@ -652,3 +652,21 @@ test('Claude asks to send data to a website: only read, or read and change', asy
   expect(commands(seen).at(-1)).toBe(`allow ${box.name} b.example.com --upload`)
   await ui.unmount()
 })
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`${surface}: Claude adds files to a folder after a yes, and a drive that is gone says so`, async ($, on) => {
+    const drive = '/Volumes/team'
+    const ask = { name: box.name, host: `add:${drive}/reports`, kind: 'add' as const, file: { shown: `${drive}/reports`, about: 'Wants to add files here', canGive: true, warning: 'Claude can add new files here from now on.' } }
+    const files = [{ shown: `${drive}/specs`, as: 'specs', canClose: true, isAway: true }, { shown: `${drive}/out`, as: `add:${drive}/out`, canClose: true, canAdd: true }]
+    const seen = engine(on, [{ ...calm, current: { ...box, files }, waiting: [ask] }])
+    await begin($, seen, surface)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    for (const words of [/wants to put them here/, /add new files here from now on/, /drive or vpn off/i, /can add files, not change any/i]) await has(ui, words)
+    for (const key of [`give-${box.name} add:${drive}/reports`, `back-${box.name} add:${drive}/out`]) {
+      await seen.clock.advance(1500)
+      await ui.press({ key })
+    }
+    expect(commands(seen)).toEqual([`give ${box.name} --answer=add:${drive}/reports`, `give ${box.name} --back=add:${drive}/out`])
+    await ui.unmount()
+  })
+}

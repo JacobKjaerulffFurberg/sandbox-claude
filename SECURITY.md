@@ -17,9 +17,20 @@ Claude in the sandbox runs `ask-for-website NAME` and waits. The request shows u
 
 ### When Claude asks for a file
 
-Claude runs `ask-for-files PATH` and waits. The question travels as the name of a website that doesn't exist, which your computer blocks and reads. So nothing in the sandbox can reach your files. Only after your yes does your computer put the files in the one folder that the sandbox can read and not change: the copy that it was made from. On a Mac that takes no time and no space, because the disk keeps the data once until one of the two changes. So your own folder is never shared itself, and nothing in the sandbox can change it, not even as root. This is tested. On Windows, the file gets a second name instead, and only the read-only folder protects it. That held when we tried it on a real PC, also as root and after a remount. But there it stays the same file: what you change in it later can show up in the sandbox, until you take it back. You can take files back, but Claude may remember what it read.
+Claude runs `ask-for-files PATH` and waits. The question travels as the name of a website that doesn't exist, which your computer blocks and reads. So nothing in the sandbox can reach your files. Only after your yes can it read them, and never change them:
 
-Your computer looks up where the path really leads and shows you that. It refuses keys, `.env` files, what browsers keep, and more than your own home folder. For your whole home folder, hidden folders, `Library` (on Windows `AppData`) and folders of the system it shows a warning, and you decide. In a folder, links, `.git` and files that look like secrets are left out, and from the home folder also `Library` or `AppData`, and hidden folders. It can only recognise secrets by their names, so look at what you give. The sandbox isn't told whether a file exists.
+- **It is attached** by Docker Sandboxes, read-only, also from a network drive. Nothing is copied. Your computer enforces read-only, so root in the sandbox can't write there, also not after a remount. This is tested on a Mac.
+- **Links:** one that leads out of the folder doesn't work in the sandbox. A given file that is replaced by a link is taken off.
+- **Passwords:** your computer looks through a folder first. If something in it looks like a password or key, only the parts without one are attached. **That look happens once:** a file with a password that is put in there later can be read.
+- **If Docker can't attach it,** or if there is something to leave out in very many places, the files go in the one folder that the sandbox can read and not change: the copy that it was made from.
+
+You can take files back, but Claude may remember what it read.
+
+Your computer looks up where the path really leads and shows you that. It refuses keys, `.env` files, what browsers keep, and more than your own home folder. For your whole home folder, hidden folders, `Library` (on Windows `AppData`) and folders of the system it shows a warning, and you decide. In a folder, `.git` and files that look like secrets are left out, and from the home folder also `Library` or `AppData`, and hidden folders. It can only recognise secrets by their names, so look at what you give. The sandbox isn't told whether a file exists.
+
+### When Claude adds files to a folder
+
+Claude runs `add-files FOLDER FILE`. The sandbox can't write in the folder. After you allowed that folder, your computer gets the files and puts them there, from then on without asking again. It never replaces a file, takes only plain file names (none that start with a dot), and refuses folders where a new file could start a program, such as your home folder itself, hidden folders, `Library`, `AppData` and folders of the system. It doesn't look at what is in the files, so treat them as you would a file from the internet. This is tested on a Mac.
 
 ### When Claude asks for another project
 
@@ -50,7 +61,7 @@ Each sandbox is a microVM from Docker Sandboxes, with its own Linux kernel. The 
 
 | Yours | How |
 |---|---|
-| Other files | Only clean copies of the projects you chose are shared, and they are read-only |
+| Other files | Only clean copies of the projects you chose are shared, and what you say yes to. All of it is read-only |
 | `.env` and other ignored files | Only committed files are copied |
 | Other branches and tags | Only the current branch is copied |
 | Old commits | Left out in the strict profile |

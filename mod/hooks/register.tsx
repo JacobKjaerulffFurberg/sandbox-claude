@@ -33,7 +33,7 @@ type Answer = keyof typeof BUSY
 const busyWords = (one: Request, kind: Answer) => (kind === 'give' && one.kind === 'project' ? 'Copying' : BUSY[kind])
 const PROFILES = { strict: 'Strict', web: 'Web' } as const
 
-const view = atom({ plugin: 'sandbox', key: 'view' } as const, null, { shape: 'view-8' })
+const view = atom({ plugin: 'sandbox', key: 'view' } as const, null, { shape: 'view-9' })
 const note = atom({ plugin: 'sandbox', key: 'note' } as const, null, { shape: 'note-1' })
 const answering = atom({ plugin: 'sandbox', key: 'answering' } as const, {}, { shape: 'answering-1' })
 const isOn = atom({ plugin: 'sandbox', key: 'isOn' } as const, false, { shape: 'on-1' })
@@ -67,6 +67,7 @@ const short = (name: string) => name.slice(-4)
 const hasTwo = (one: Request) => !!(one.inside || one.change)
 const warningOf = (one: Request) => one.file?.warning ?? (one.inside ? INSIDE : one.change ? CHANGE : undefined)
 const called = (one: Request) => one.file?.shown ?? one.host
+const fileWords = (one: { canAdd?: boolean; isAway?: boolean }) => (one.canAdd ? 'Can add files, not change any' : one.isAway ? 'Not there. Drive or VPN off?' : 'Can read, not change')
 const idOf = (one: Request) => `${one.name} ${one.host}`
 
 const say = ($: EngineInterface, text: string, kind: Note['kind']) => update($, note, () => ({ text, kind }))
@@ -199,13 +200,13 @@ async function close($: EngineInterface, one: Request, wasOpen: boolean) {
 // Claude can read the file as it is now, and can't change it. This computer puts it there.
 async function give($: EngineInterface, one: Request, answer: 'give' | 'keep') {
   const worked = await run($, ['give', one.name, `--answer=${one.host}`, ...(answer === 'keep' ? ['--no'] : [])])
-  const done = one.kind === 'app' ? 'The app is open in your browser.' : one.kind === 'project' ? 'Claude has its own copy, and goes on by itself. If not, tell it: Try again' : 'Claude can read it, and goes on by itself. If not, tell it: Try again'
+  const done = one.kind === 'app' ? 'The app is open in your browser.' : one.kind === 'add' ? 'Claude can add files there, and goes on by itself. If not, tell it: Try again' : one.kind === 'project' ? 'Claude has its own copy, and goes on by itself. If not, tell it: Try again' : 'Claude can read it, and goes on by itself. If not, tell it: Try again'
   if (worked) await say($, answer === 'give' ? done : one.kind === 'app' ? 'It stays closed.' : 'Claude goes on without it. To change your mind, tell Claude in the chat.', 'done')
   return worked
 }
 async function takeBack($: EngineInterface, one: Request) {
   const worked = await run($, ['give', one.name, `--back=${one.host}`])
-  if (worked) await say($, "Claude can't read it any more.", 'done')
+  if (worked) await say($, one.host.startsWith('add:') ? "Claude can't add files there any more." : "Claude can't read it any more.", 'done')
   return worked
 }
 async function takeOut($: EngineInterface, one: Request) {
@@ -704,6 +705,7 @@ export const register: Register = on => {
       kindsAsked.length > 1 ? 'Claude asks for these. Allow only what you know.'
       : kindsAsked[0] === 'project' ? `Claude wants its own copy of ${isOne ? 'this project' : 'these projects'}, to read and work in. Yours ${isOne ? 'does' : 'do'} not change.`
       : kindsAsked[0] === 'file' ? `Claude wants to read ${isOne ? 'this' : 'these'}. It can read everything in there, and change nothing.`
+      : kindsAsked[0] === 'add' ? 'Claude made files for you, and wants to put them here.'
       : kindsAsked[0] === 'app' ? 'Claude has something to show you. It opens in your browser.'
       : asks.some(one => one.inside || one.change) ? 'Claude asks for these. Allow only what you know.'
       : asks.every(one => one.about) ? `Claude needs ${isOne ? 'this' : 'these'} to build or run your project. ${isOne ? 'It opens' : 'They open'} for downloads only.`
@@ -722,7 +724,7 @@ export const register: Register = on => {
     )
     const answers = (one: Request, i: number) => {
       const first = i === 0 ? true : undefined // The keyboard starts on the safe answer.
-      const [no, yes] = one.kind === 'project' ? ["Don't add", 'Add it'] : one.kind === 'app' ? ['Not now', 'Open it'] : ["Don't give", 'Let it read']
+      const [no, yes] = one.kind === 'project' ? ["Don't add", 'Add it'] : one.kind === 'app' ? ['Not now', 'Open it'] : one.kind === 'add' ? ['No', 'Let it add files'] : ["Don't give", 'Let it read']
       return one.file ? (
         <Box gap={1} flexWrap="wrap">
           {one.file.canGive ? answer(one, 'keep', no, `${no}: ${called(one)}`, undefined, first) : answer(one, 'keep', 'OK, tell Claude', `OK, tell Claude about ${called(one)}`, undefined, first)}
@@ -805,8 +807,8 @@ export const register: Register = on => {
           </Box>
           {given.length > 0 && (
             <Box flexDirection="column">
-              <Text bold>Can read, not change</Text>
-              {given.map(file => site({ name: mine.name, host: file.as }, file.shown, '', file.canClose ? 'back' : null))}
+              <Text bold>Your files</Text>
+              {given.map(file => site({ name: mine.name, host: file.as }, file.shown, `, ${fileWords(file).toLowerCase()}`, file.canClose ? 'back' : null))}
             </Box>
           )}
           <Box flexDirection="column">
@@ -960,7 +962,7 @@ export const register: Register = on => {
         const words = inside ? `Your network, ${access === 'full' ? 'read and change' : 'only read'}` : `${access === 'full' ? 'Downloads and uploads' : 'Downloads only'}${canClose ? '' : ', always'}`
         return { key: `open-${host}`, kind: 'open' as const, rows: rowsFor(host), draw: () => (canClose ? switched(host, true, words) : faceOf('open', badge(host, size.picture), host, words, null, false, rowsFor(host))) }
       }),
-      ...given.map(({ shown, as, canClose }) => ({ key: `file-${as}`, kind: 'open' as const, rows: rowsFor(shown), draw: () => (canClose ? switched(as, true, 'Can read, not change', shown) : faceOf('open', ICONS.file, shown, 'Has a copy', null, false, rowsFor(shown))) })),
+      ...given.map(({ shown, as, canClose, canAdd, isAway }) => ({ key: `file-${as}`, kind: 'open' as const, rows: rowsFor(shown), draw: () => (canClose ? switched(as, true, fileWords({ canAdd, isAway }), shown) : faceOf('open', ICONS.file, shown, 'Has a copy', null, false, rowsFor(shown))) })),
       ...(isNew ? [{ key: 'kinds', kind: profile === 'web' ? ('open' as const) : ('closed' as const), rows: size.row, draw: packages }] : []),
       ...refused.map(host => ({ key: `shut-${host}`, kind: 'closed' as const, rows: rowsFor(host), draw: () => switched(host, false, 'You said no') })),
       ...usual.map(one => ({ key: `again-${one.host}`, kind: without.includes(one.host) ? ('closed' as const) : ('open' as const), rows: rowsFor(one.host), draw: () => usualCard(one) })),
