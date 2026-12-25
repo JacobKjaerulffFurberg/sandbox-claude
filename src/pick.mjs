@@ -52,7 +52,9 @@ export const takeTurn = (name, chat, about = null) =>
   });
 export const endTurn = (name) =>
   updateState((s) => {
-    if (s.sandboxes[name]?.turn?.pid === process.pid) delete s.sandboxes[name].turn;
+    if (s.sandboxes[name]?.turn?.pid !== process.pid) return;
+    delete s.sandboxes[name].turn;
+    s.sandboxes[name].endedAt = Date.now(); // the work can be another one now
   });
 
 // The first words of a message, to tell people which task a sandbox was used for.

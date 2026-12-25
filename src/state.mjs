@@ -62,6 +62,28 @@ function withLock(work) {
   }
 }
 
+// The same for work that takes longer, such as changing the rules of one sandbox: one after the other.
+export async function alone(name, work) {
+  const lock = path.join(paths.run, `${name}.lock`);
+  fs.mkdirSync(paths.run, { recursive: true, mode: 0o700 });
+  for (const until = Date.now() + 60000; ; ) {
+    try {
+      fs.mkdirSync(lock);
+      break;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      if (Date.now() - (fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 60000) fs.rmSync(lock, { recursive: true, force: true }); // left by one that was stopped
+      else if (Date.now() > until) throw new UserError('Another sandbox command is busy.', { next: 'Wait a moment and try again.' });
+      else await new Promise((done) => setTimeout(done, 100));
+    }
+  }
+  try {
+    return await work();
+  } finally {
+    fs.rmSync(lock, { recursive: true, force: true });
+  }
+}
+
 export function updateState(change) {
   return withLock(() => {
     const state = loadState();

@@ -7,6 +7,8 @@ export type Asked = { shown: string; about: string; canGive: boolean; warning?: 
 export type Request = { name: string; host: string; kind?: 'file' | 'project' | 'app' | 'add'; file?: Asked; about?: string | null; inside?: boolean; change?: boolean; isOpen?: boolean }
 // A request on screen. "did" is what the card says after the answer, "isYes" if that was a yes, and "at" when.
 export type Slot = { one: Request; did: string | null; isYes: boolean; at: number }
+// A switch as the person left it. "doneAt" is when the work for it was done, or 0 as long as it is not.
+export type Wish = { one: Request; isOpen: boolean; doneAt: number }
 export type Work = { commits: number; unsaved: number }
 // A Git project that Claude has a copy of. "as" is empty for the one that the sandbox was made for.
 export type Project = { as: string; name: string; from: string; branch: string; hasServer: boolean }
@@ -42,6 +44,8 @@ export type View = {
   making: boolean
   current: Current | null
   waiting: Request[]
+  // When this was gathered.
+  at?: number
   problem?: string
 }
 // This chat works in the sandbox. "chat" is its id there. With "hasTalked", it can't go back.
@@ -89,6 +93,7 @@ declare module 'claude-code' {
       note: Shaped<Note | null>
       answering: Shaped<Record<string, string>>
       slots: Shaped<Slot[]>
+      wishes: Shaped<Record<string, Wish>>
       isOn: Shaped<boolean>
       seat: Shaped<Seat | null>
       kind: Shaped<'strict' | 'web'>

@@ -6,7 +6,7 @@ import { ui } from '../ui.mjs';
 import * as sbx from '../sbx.mjs';
 import { agent } from '../agents/index.mjs';
 import { chooseSandbox, readyBox, runningNames } from '../pick.mjs';
-import { loadState, settle, updateState } from '../state.mjs';
+import { alone, loadState, settle, updateState } from '../state.mjs';
 import { answersFor, saveAnswers } from '../ask.mjs';
 import { attach, detach, keepAttached } from '../attach.mjs';
 import { addFiles, describeAdd } from '../adding.mjs';
@@ -241,21 +241,25 @@ export async function openSite(name, input, { upload = false, inside = false } =
   }
   if (upload && mine.length) ui.warn(`Claude can change things on ${host}, as far as that server lets this computer do it.`);
   else if (upload) ui.warn(`With --upload, anything Claude can read in the sandbox could be sent to ${host}.`);
-  const others = insideOf({ sites: (box.sites || []).filter((s) => s.host !== host) });
-  if (!box.isNetworkClosed || mine.length) await sbx.closeOwnNetwork(name, [...others, ...mine]);
-  if (box.kitSites?.includes(host)) await sbx.setKitHost(name, host, access);
-  else {
-    if (box.sites?.some((s) => s.host === host)) await sbx.closeHost(name, host); // else the downloads-only rule stays in force
-    await sbx.allowHost(name, host, upload && mine.length ? 'change' : access);
-  }
-  updateState((s) => {
-    s.sandboxes[name].isNetworkClosed = true;
-    const sites = s.sandboxes[name].sites || [];
-    s.sandboxes[name].sites = [...sites.filter((x) => x.host !== host), { host, access, ...(mine.length ? { inside: mine } : {}) }];
-    s.sandboxes[name].refused = (s.sandboxes[name].refused || []).filter((x) => x !== host);
-    if (!mine.length) s.sandboxes[name].insideAsked = (s.sandboxes[name].insideAsked || []).filter((x) => x !== host);
-    setUsual(s, box.repoPath, host, { host, access, ...(mine.length ? { inside: true } : {}) });
-  });
+  // These rules are about all servers inside the network together. So two answers at once must not both change them.
+  const others = () => insideOf({ sites: (readyBox(name).sites || []).filter((s) => s.host !== host) });
+  const change = async () => {
+    if (!box.isNetworkClosed || mine.length) await sbx.closeOwnNetwork(name, [...others(), ...mine]);
+    if (box.kitSites?.includes(host)) await sbx.setKitHost(name, host, access);
+    else {
+      if (box.sites?.some((s) => s.host === host)) await sbx.closeHost(name, host); // else the downloads-only rule stays in force
+      await sbx.allowHost(name, host, upload && mine.length ? 'change' : access);
+    }
+    updateState((s) => {
+      s.sandboxes[name].isNetworkClosed = true;
+      const sites = s.sandboxes[name].sites || [];
+      s.sandboxes[name].sites = [...sites.filter((x) => x.host !== host), { host, access, ...(mine.length ? { inside: mine } : {}) }];
+      s.sandboxes[name].refused = (s.sandboxes[name].refused || []).filter((x) => x !== host);
+      if (!mine.length) s.sandboxes[name].insideAsked = (s.sandboxes[name].insideAsked || []).filter((x) => x !== host);
+      setUsual(s, box.repoPath, host, { host, access, ...(mine.length ? { inside: true } : {}) });
+    });
+  };
+  await (!box.isNetworkClosed || mine.length ? alone(name, change) : change());
   await answer(name);
   if (mine.length) return ui.ok(`${name} can now ${upload ? 'read and change' : 'read'} what is on ${host}. The rest of your network stays closed.`);
   ui.ok(`${name} can now ${upload ? 'download from and upload to' : 'download from'} ${host}. Other sandboxes are not affected.`);
@@ -269,13 +273,18 @@ export async function closeSite(name, input) {
   }
   const wasOpen = box.sites?.some((s) => s.host === host);
   if (wasOpen) await (box.kitSites?.includes(host) ? sbx.setKitHost(name, host, null) : sbx.closeHost(name, host));
-  if (box.sites?.some((s) => s.host === host && s.inside)) await sbx.closeOwnNetwork(name, insideOf({ sites: box.sites.filter((s) => s.host !== host) }));
-  updateState((s) => {
+  const forget = () => updateState((s) => {
     const b = s.sandboxes[name];
     b.sites = (b.sites || []).filter((x) => x.host !== host);
     b.refused = [...new Set([...(b.refused || []), host])].slice(-200);
     setUsual(s, box.repoPath, host, null);
   });
+  if (box.sites?.some((s) => s.host === host && s.inside)) {
+    await alone(name, async () => {
+      await sbx.closeOwnNetwork(name, insideOf({ sites: readyBox(name).sites.filter((s) => s.host !== host) }));
+      forget();
+    });
+  } else forget();
   await answer(name);
   ui.ok(wasOpen ? `${host} is closed again for ${name}.` : `${host} stays closed for ${name}.`);
 }

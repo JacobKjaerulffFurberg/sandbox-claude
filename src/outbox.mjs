@@ -1,10 +1,12 @@
 // How work leaves a sandbox: look at it, push it to its own branch, open a pull request. All of it runs on the person's
 // computer, so no GitHub login ever enters the VM. Everything that comes from the sandbox is untrusted: it is shown and
 // pushed, but never checked out, built or run here. The exact commits that were shown are the ones that are pushed.
+import path from 'node:path';
 import * as sbx from './sbx.mjs';
 import { agent } from './agents/index.mjs';
 import { run } from './proc.mjs';
-import { getTools, tool } from './config.mjs';
+import { getTools, readJson, tool, writeJson } from './config.mjs';
+import { busyWith } from './pick.mjs';
 import { branchProblem, git, gitList, gitOk, gitText, quote, serverPage, stripCredentials } from './git.mjs';
 import { loadState, updateState } from './state.mjs';
 import { basesOf, loose, NOBODY, ownChecks, projectsOf, saveProject } from './projects.mjs';
@@ -17,12 +19,15 @@ export const DIFF = ['--no-ext-diff', '--no-textconv', '--no-color', '--ignore-s
 const SHOWN = { file: 20000, all: 60000 }; // signs of the changes themselves, for the panel
 const ALONE = process.stdin.isTTY ? {} : { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }; // nobody could type a password
 
-const refsOf = (name) => `refs/remotes/sandbox-${name}/`;
-const fetchWork = (name, project) =>
+// Not "refs/remotes/sandbox-NAME": Docker Sandboxes empties that one each time the sandbox stops.
+const refsOf = (name) => `refs/sandbox/work/${name}/`;
+const fetchOnce = (name, project) =>
   git(project.stagingPath, [
     '-c', 'transfer.fsckObjects=true', 'fetch', '--quiet', '--prune', '--no-tags', '--no-recurse-submodules',
     '--upload-pack', `${quote(tool('sbx'))} exec --no-progress -i ${name} git-upload-pack`, project.vmPath, `+refs/heads/*:${refsOf(name)}*`,
   ], { timeout: 300000 });
+// The panel may be getting the same work at this moment. Then one of the two finds the branches changed, and tries again.
+const fetchWork = (name, project) => fetchOnce(name, project).catch(() => fetchOnce(name, project));
 
 // The branches with new commits that were not sent yet. One that is part of another is left out.
 async function newWork(name, project) {
@@ -120,22 +125,44 @@ async function lookAt(project, work) {
 }
 
 // What Claude wrote about its work with "ask-to-send": a title, the whole change, and what changed in each project.
-const PULL = 'cd "$HOME/.sandbox-pull-request" 2>/dev/null || exit 0; head -c 500 title; printf "\\0"; head -c 12000 text; printf "\\0"; head -c 8000 projects 2>/dev/null; true';
-async function textAbout(name) {
-  const [title = '', text = '', projects = ''] = (await sbx.script(name, PULL, [], { allowFail: true })).stdout.split('\0');
+// Words from before the last time that work was sent ($1, in seconds) are about that work.
+const PULL = 'cd "$HOME/.sandbox-pull-request" 2>/dev/null || exit 0; [ "$(stat -c %Y title 2>/dev/null || echo 0)" -ge "$1" ] || exit 0; head -c 500 title; printf "\\0"; head -c 12000 text; printf "\\0"; head -c 8000 projects 2>/dev/null; true';
+const wordsOf = async (name, box) => (await sbx.script(name, PULL, [String(Math.ceil((box.sentAt || 0) / 1000))], { allowFail: true })).stdout;
+function textAbout(words) {
+  const [title = '', text = '', projects = ''] = words.split('\0');
   return { title: clean(title.trim().replace(/\s+/g, ' ')).slice(0, 120), text: cleanBlock(text).trim().slice(0, 6000), about: new Map(projects.split('\n').filter((l) => l.includes(':')).map((l) => [loose(l.slice(0, l.indexOf(':'))), clean(l.slice(l.indexOf(':') + 1).trim()).slice(0, 400)])) };
 }
 // "@name" would send a message to someone, so it gets an invisible sign in it.
 const calm = (text) => text.replace(/@(?=\w)/g, '@\u200b');
 
+// Brings everything about the work out of the sandbox: the commits, what is not committed, and Claude's words about it. The
+// panel does this as soon as Claude is done, because the sandbox goes to sleep soon after, and waking it takes seconds.
+const notes = (box) => path.join(box.stagingPath, '.git', 'sandbox-work.json'); // the sandbox can read this, not write it
+export async function gather(name, box, { timeout, all = false } = {}) {
+  const [pending, words] = await Promise.all([unsentWork(name, box, timeout), wordsOf(name, box), ...(all ? projectsOf(box).map((p) => fetchWork(name, p)) : [])]);
+  if (!all) {
+    // While Claude is at work, there will be more soon.
+    if (!pending.ahead || busyWith(box)) return { pending, words };
+    await Promise.all(projectsOf(box).filter((p) => pending.projects.some((one) => one.as === p.as && one.ahead)).map((p) => fetchWork(name, p)));
+  }
+  writeJson(notes(box), { at: Date.now(), pending, words });
+  return { pending, words };
+}
+// The same from before, if the sandbox slept since then: nothing in there can have changed.
+async function gathered(name, box) {
+  const last = readJson(notes(box), null);
+  if (!last || last.at < Math.max(box.endedAt || 0, box.sentAt || 0) || busyWith(box)) return null;
+  const now = (await sbx.list()).find((s) => s.name === name);
+  return now?.status === 'stopped' && Date.parse(now.last_used_at) <= last.at + 1000 ? last : null;
+}
+
 // Everything new in a sandbox, one item for each branch, and what is not committed. "branch" is a name that the person chose.
 export async function review(name, box, { branch } = {}) {
   updateState((s) => (s.sandboxes[name].reviewedAt = new Date().toISOString()));
-  const pending = await unsentWork(name, box); // also starts the sandbox if it was stopped
-  const said = await textAbout(name);
+  const { pending, words } = (await gathered(name, box)) ?? (await gather(name, box, { all: true })); // also starts the sandbox
+  const said = textAbout(words);
   let hasSent = false;
   const items = (await Promise.all(projectsOf(box).map(async (project) => {
-    await fetchWork(name, project);
     const work = await newWork(name, project);
     hasSent ||= work.hasSent;
     if (!work.fresh.length) return [];
@@ -261,7 +288,8 @@ export async function deliver(name, tips, way = 'pull') {
       return run(getTools().gh, ['pr', 'edit', r.url, '--body', `${r.text}\n\nGoes together with:\n${others}`], { allowFail: true, cwd: box.stagingPath });
     }));
   }
-  if (results.some((r) => !r.problem)) await sbx.script(name, 'rm -rf "$HOME/.sandbox-pull-request"', [], { allowFail: true });
+  // Claude's words were about this work, so the next work doesn't get them. The sandbox may sleep, and is not woken for it.
+  if (results.some((r) => !r.problem)) updateState((s) => void (s.sandboxes[name].sentAt = Date.now()));
   return results.map(({ repo, text, ...result }) => result);
 }
 

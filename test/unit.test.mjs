@@ -866,3 +866,17 @@ test('only src/agents knows how Claude Code works', async () => {
   assert.ok(agent.files({ name: 'a-abcd', profile: getProfile('web'), repoName: 'a', guide: text }).some(([, value]) => value === text));
   assert.match(text, /AGENTS\.md/);
 });
+
+test('two answers at once change the rules of one sandbox one after the other', async () => {
+  const { alone } = await import('../src/state.mjs');
+  const seen = [];
+  const slow = (one) => alone('shop-k3fz', async () => {
+    seen.push(`${one} in`);
+    await new Promise((done) => setTimeout(done, 30));
+    seen.push(`${one} out`);
+    if (one === 'b') throw new Error('no');
+  }).catch(() => {});
+  await Promise.all(['a', 'b', 'c'].map(slow));
+  assert.equal(seen.length, 6);
+  for (let i = 0; i < 6; i += 2) assert.equal(seen[i].split(' ')[0], seen[i + 1].split(' ')[0]);
+});

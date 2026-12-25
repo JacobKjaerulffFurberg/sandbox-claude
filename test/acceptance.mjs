@@ -716,6 +716,16 @@ try {
     const three = await work('typed');
     const typing = await typed(['send', name], [['cancel: ', 'save']]);
     ok(typing.code === 0 && (await gitText(mine.folder, ['rev-parse', 'claude/typed'])) === three.tip && !(await refs(mine.remote)).includes('claude/typed'), 'save in the terminal did not work', typing.all);
+    // The review of a sandbox that sleeps: the panel got the work before, so it is there at once, and nothing wakes up.
+    const four = await work('asleep');
+    const notes = path.join(root, 'repos', name, '.git', 'sandbox-work.json');
+    await sbx.stop(name);
+    writeJson(notes, { ...readJson(notes, {}), at: Date.now() + 5000 }); // stopping it by hand counts as a use, falling asleep does not
+    const isAwake = async () => (await sbx.list()).find((s) => s.name === name).status === 'running';
+    ok((await see()).at(-1)?.tip === four.tip && !(await isAwake()), 'the work of a sleeping sandbox is not there, or it was woken up');
+    // It was used since then, so what we have can be old.
+    writeJson(notes, { ...readJson(notes, {}), at: Date.now() - 60000 });
+    ok((await see()).at(-1)?.tip === four.tip && (await isAwake()), 'old work was shown as if it were new');
     await cli(['remove', name, '--anyway']);
   });
 

@@ -812,3 +812,60 @@ for (const surface of ['desktop', 'terminal'] as const) test(`${surface}: work w
   expect((await ui.find({ key: 'send' }))?.props.label).toMatch(/^Claude is finished, Your next step/)
   await ui.unmount()
 })
+
+test('pressing many switches fast: none jumps back, and the last press on each counts', async ($, on) => {
+  const waits: (() => void)[] = []
+  const hold = () => new Promise<void>(resolve => void waits.push(resolve))
+  const hosts = ['a.example', 'b.example', 'c.example']
+  // What the sandbox program says: which are closed by then, and when it looked.
+  const news = (at: number, ...closed: string[]) => ({ ...calm, at, current: { ...box, refused: closed, open: hosts.filter(host => !closed.includes(host)).map(host => ({ host, access: 'read', canClose: true })) } })
+  const lines: any[] = [news(0), hold]
+  const answers: Record<string, () => void> = {}
+  const seen = engine(on, lines, { run: (argv: string[]) => argv[0] === 'join' ? undefined : new Promise(resolve => { answers[`${argv[0]} ${argv[2]}`] = () => resolve({ exitCode: 0, stdout: '', stderr: '' }) }) })
+  await begin($, seen, 'desktop')
+  const now = async () => Number(await seen.clock.now())
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const isOpen = async () => Promise.all(hosts.map(async host => !!(await ui.find({ key: `close-shop-k3fz ${host}` }))))
+  await seen.clock.advance(1500)
+  const presses = hosts.map(host => ui.press({ key: `close-shop-k3fz ${host}` }))
+  await seen.clock.advance(10)
+  expect(await isOpen()).toEqual([false, false, false]) // at once
+  // The first is done, and news arrives from before the others were.
+  answers['block a.example']!()
+  await presses[0]
+  lines.push(news((await now()) + 1, 'a.example'), hold, news((await now()) - 5000), hold)
+  waits[0]!()
+  await seen.clock.advance(10)
+  expect(await isOpen()).toEqual([false, false, false])
+  // The person changes their mind about b while it is still closing.
+  const again = ui.press({ key: 'reopen-shop-k3fz b.example' })
+  await seen.clock.advance(10)
+  expect(await isOpen()).toEqual([false, true, false])
+  expect(commands(seen)).toEqual(['block shop-k3fz a.example', 'block shop-k3fz b.example', 'block shop-k3fz c.example'])
+  answers['block b.example']!()
+  answers['block c.example']!()
+  await seen.clock.advance(10)
+  expect(commands(seen).at(-1)).toBe('allow shop-k3fz b.example')
+  answers['allow b.example']!()
+  await Promise.all([again, ...presses])
+  // News that was gathered too early changes nothing. In the end the news is right.
+  waits[1]!()
+  await seen.clock.advance(10)
+  expect((await isOpen()).slice(1)).toEqual([true, false])
+  lines.push(news((await now()) + 1, 'a.example', 'c.example'), hold)
+  waits[2]!()
+  await seen.clock.advance(20000)
+  expect(await isOpen()).toEqual([false, true, false])
+  await ui.unmount()
+})
+
+test('a switch goes back when the work failed, and says why', async ($, on) => {
+  const seen = engine(on, [calm], { run: (argv: string[]) => (argv[0] === 'block' ? { exitCode: 1, stdout: '', stderr: 'Error: Docker is off' } : undefined) })
+  await begin($, seen, 'desktop')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await seen.clock.advance(1500)
+  await ui.press({ key: 'close-shop-k3fz pypi.org' })
+  await has(ui, /^Problem: Docker is off/)
+  expect(await ui.find({ key: 'close-shop-k3fz pypi.org' })).toBeDefined()
+  await ui.unmount()
+})

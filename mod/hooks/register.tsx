@@ -19,6 +19,7 @@ const LONG = /[./]|[^./]{16}(?=[^./]{4})/g // where a long website name or path 
 const HUB = 10 // rows of text that the sandbox takes in the map
 const SETTLE = 1000 // how long the list must stand still before a button on it works
 const REST = 2500 // how long answered requests stay on screen after the last answer
+const LATE = 15000 // how long a switch waits for the news to agree. After that, the news is right
 const SLOW = 8000 // how long the list may still hold a request that was answered
 const TELL_AGAIN = 60_000
 const MEASURE_AGAIN = 4000
@@ -34,6 +35,7 @@ const CHANGE = 'Claude could send anything there that it can read in the sandbox
 // What a button says while its answer is on the way.
 const BUSY = { allow: 'Opening', change: 'Opening', reopen: 'Opening', refuse: 'Keeping it closed', close: 'Closing', give: 'Opening', keep: 'Telling Claude', back: 'Closing', out: 'Taking it out' } as const
 type Answer = keyof typeof BUSY
+type Flip = 'close' | 'reopen' | 'back' | 'out'
 const busyWords = (one: Request, kind: Answer) => (kind === 'give' && one.kind === 'project' ? 'Copying' : BUSY[kind])
 // What a card says after the answer.
 const DID = { allow: 'Open', change: 'Open', refuse: 'Stays closed', give: 'You said yes', keep: 'You said no' } as const
@@ -47,6 +49,9 @@ const answering = atom({ plugin: 'sandbox', key: 'answering' } as const, {}, { s
 // The requests as they stand on screen. One that is answered keeps its place and its size until all are answered, so no
 // button moves while a person goes through them.
 const slots = atom({ plugin: 'sandbox', key: 'slots' } as const, [], { shape: 'slots-1' })
+// The switches that were pressed, as the person left them. What they show is this, and not the news from "sandbox watch",
+// until that has caught up: the news is always a little late.
+const wishes = atom({ plugin: 'sandbox', key: 'wishes' } as const, {}, { shape: 'wishes-1' })
 const isOn = atom({ plugin: 'sandbox', key: 'isOn' } as const, false, { shape: 'on-1' })
 // Whether this chat works in the sandbox, and whether something was already said there.
 const seat = atom({ plugin: 'sandbox', key: 'seat' } as const, null, { shape: 'seat-1' })
@@ -120,6 +125,8 @@ async function locate($: EngineInterface) {
 function follow($: EngineInterface) {
   if (isFollowing) return
   isFollowing = true
+  // Left over from before the panel was started again: nobody is at work on these any more.
+  void Promise.all([update($, answering, () => ({})), update($, wishes, () => ({}))]).catch(() => {})
   const stopped = () => void (isFollowing = false) // The chat was closed, or the panel was updated.
   // Nothing tells us when an open chat moves to another folder.
   void (async () => {
@@ -167,18 +174,31 @@ function slotsFor(old: Slot[], next: View, busy: Record<string, string>, now: nu
   return [...kept, ...[...waiting.values()].map(one => ({ one, did: null, isYes: false, at: 0 }))]
 }
 // Takes the answered requests off the screen, once nobody is busy with that list any more.
-async function tidy($: EngineInterface) {
+async function tidy($: EngineInterface): Promise<void> {
   const isDone = (all: Slot[]) => all.length > 0 && all.every(slot => slot.did)
   if (!isDone(await read($, slots))) return
   await $.clock.sleep(REST)
   const all = await read($, slots)
   const now = await $.clock.now()
   if (!isDone(all) || all.some(slot => now - slot.at < REST)) return
+  // The news still has one of them as a request. Without this it would come back for a moment, with its buttons.
+  const waiting = new Set(((await read($, view))?.waiting ?? []).map(idOf))
+  if (all.some(slot => waiting.has(idOf(slot.one)) && now - slot.at < SLOW)) return tidy($)
   movedAt = now
   await update($, slots, () => [])
 }
 const tidyLater = ($: EngineInterface) => void tidy($).catch(() => {})
 
+// Where a switch really stands, as far as the news goes.
+const stoodOpen = (seen: View | null, { host }: Request) => {
+  const box = seen?.current
+  return !!box && (box.open.some(one => one.host === host) || box.files.some(one => one.as === host) || box.projects.some(one => one.as === host) || box.apps.some(one => one.asked === host))
+}
+// Lets go of the switches that the news agrees with. News that was gathered before the work was done says nothing yet.
+async function dropWishes($: EngineInterface, next: View, now: number) {
+  await update($, wishes, all => Object.fromEntries(Object.entries(all).filter(([, wish]) =>
+    !wish.doneAt || (now - wish.doneAt < LATE && !((next.at ?? now) >= wish.doneAt && stoodOpen(next, wish.one) === wish.isOpen)))))
+}
 const isDone = (seen: View | null) => Boolean(seen?.current?.wantsToSend && !seen.current.isWorking)
 
 async function arrive($: EngineInterface, next: View) {
@@ -186,7 +206,6 @@ async function arrive($: EngineInterface, next: View) {
   if (next.problem) return update($, view, old => ({ ...(old ?? EMPTY), problem: next.problem }))
   const old = await read($, view)
   const before = (old?.waiting ?? []).map(idOf)
-  const after = next.waiting.map(idOf)
   const now = await $.clock.now()
   const [stood, busy] = [await read($, slots), await read($, answering)]
   const stand = slotsFor(stood, next, busy, now)
@@ -199,7 +218,7 @@ async function arrive($: EngineInterface, next: View) {
   await update($, slots, () => stand)
   tidyLater($)
   await update($, view, () => next)
-  await update($, answering, all => Object.fromEntries(Object.entries(all).filter(([id]) => after.includes(id))))
+  await dropWishes($, next, now)
 
   // What another chat asks for is shown there.
   if (isOthers(await read($, seat), next)) return
@@ -314,6 +333,32 @@ async function press($: EngineInterface, one: Request, answer: Answer) {
   if (words && isRequest) await settleSlots($, new Map([[id, answer]]))
   else if (words) $.ui.toast(words)
   await update($, answering, ({ [id]: _, ...others }) => others)
+}
+
+// A switch moves at once, and the work follows. Pressed again before that is done, it moves back, and the last press counts.
+// The work of one switch is done one at a time, so that an older press never wins.
+async function turnTo($: EngineInterface, one: Request, kind: Flip) {
+  const id = idOf(one)
+  const wish = (await read($, wishes))[id]
+  // Files and projects can't be put back here: Claude asks for them again.
+  if (wish && (kind === 'back' || kind === 'out')) return
+  if (await isTooSoon($, true)) return
+  const isOpen = kind === 'reopen'
+  await update($, wishes, all => ({ ...all, [id]: { one, isOpen, doneAt: 0 } }))
+  if (wish && !wish.doneAt) return // the work below sees it
+  for (let now = kind; ; now = now === 'close' ? 'reopen' : 'close') {
+    const words = await work($, one, now)
+    const last = (await read($, wishes))[id]
+    if (!words) return update($, wishes, ({ [id]: _, ...others }) => others) // the switch goes back, and the panel says why
+    if (!last || last.isOpen === (now === 'reopen')) {
+      $.ui.toast(words)
+      break
+    }
+  }
+  const doneAt = await $.clock.now()
+  await update($, wishes, all => (all[id] ? { ...all, [id]: { ...all[id]!, doneAt } } : all))
+  // No more news may come, if nothing else changes.
+  void $.clock.sleep(LATE).then(async () => { const seen = await read($, view); if (seen) await dropWishes($, seen, await $.clock.now()) }).catch(() => {})
 }
 
 // When buttons come and go, a terminal keeps the keyboard in the same place, and that can be "Allow" for another
@@ -570,6 +615,7 @@ export const register: Register = on => {
     const now = await read($, view)
     const said = await read($, note)
     const busy = await read($, answering)
+    const wished = await read($, wishes)
     const profile = await read($, newKind)
     const at = await read($, seat)
     const plan = await read($, review)
@@ -665,7 +711,14 @@ export const register: Register = on => {
     const isWide = e.props.bodyColumns >= WIDE
 
     // The button that was pressed stays in its place until the answer is there, so nothing slides under the pointer.
+    const isFlip = (kind: Answer): kind is Flip => kind === 'close' || kind === 'reopen' || kind === 'back' || kind === 'out'
     const answer = (one: Request, kind: Answer, label: string, words: string, variant?: 'primary', autoFocus?: true) => {
+      if (isFlip(kind)) {
+        const wish = wished[idOf(one)]
+        const isMoving = !!wish && wish.isOpen === (kind === 'reopen')
+        const other = kind === 'close' ? 'reopen' : kind === 'reopen' ? 'close' : kind
+        return button(`${kind}-${idOf(one)}`, isMoving ? BUSY[kind] : label, isMoving ? `${BUSY[kind]}: ${called(one)}` : words, () => turnTo($, one, isMoving ? other : kind), variant, autoFocus)
+      }
       const chosen = busy[idOf(one)]
       if (chosen && chosen !== kind) return null
       return button(`${kind}-${idOf(one)}`, chosen ? busyWords(one, kind) : label, chosen ? `${busyWords(one, kind)}: ${called(one)}` : words, () => press($, one, kind), variant, autoFocus)
@@ -841,7 +894,8 @@ export const register: Register = on => {
       )
     }
     const more = unanswered > SHOWN && <Text>{`And ${unanswered - SHOWN} more, after these.`}</Text>
-    const refused = (mine?.refused ?? []).slice(-SHOWN)
+    // One that is on screen stays there, so that closing many websites doesn't push the first ones out.
+    const refused = (mine?.refused ?? []).filter((host, i, all) => i >= all.length - SHOWN || places.includes(host))
     const given = (mine?.files ?? []).slice(-SHOWN)
     const apps = mine?.apps ?? []
     // Every project that Claude has a copy of. For a new sandbox: this one, and those of the last time.
@@ -959,13 +1013,11 @@ export const register: Register = on => {
       const one = { name: mine?.name ?? '', host }
       const kind = file ? 'back' : isOpen ? 'close' : 'reopen'
       const shown = file ?? host
-      const chosen = busy[idOf(one)]
       const key = `${kind}-${idOf(one)}`
       keys.push(key)
-      const state = chosen ? BUSY[kind] : words
       return (
-        <Button key={key} plain label={chosen ? `${shown}: ${state}` : `${file ? 'Take back' : isOpen ? 'Close' : 'Allow'} ${shown}. Now: ${words}`} onPress={() => press($, one, kind)}>
-          {faceOf(isOpen ? 'open' : 'closed', file ? ICONS.file : badge(host, size.picture), shown, state, toggle(chosen ? !isOpen : isOpen), true, rowsFor(shown))}
+        <Button key={key} plain label={`${file ? 'Take back' : isOpen ? 'Close' : 'Allow'} ${shown}. Now: ${words}`} onPress={() => turnTo($, one, kind)}>
+          {faceOf(isOpen ? 'open' : 'closed', file ? ICONS.file : badge(host, size.picture), shown, words, toggle(isOpen), true, rowsFor(shown))}
         </Button>
       )
     }
@@ -985,11 +1037,11 @@ export const register: Register = on => {
       const words = workOf(one.as, `A copy of ${one.branch}`)
       if (!one.as) return faceOf('work', picture(ICONS.project), one.name, words, null, false, rowsFor(one.name))
       const request = { name: mine?.name ?? '', host: one.as }
-      const isBusy = !!busy[idOf(request)]
+      const isLeaving = !!wished[idOf(request)]
       keys.push(`out-${idOf(request)}`)
       return (
-        <Button key={`out-${idOf(request)}`} plain label={`Take out ${one.name}. Now: ${words}`} onPress={() => press($, request, 'out')}>
-          {faceOf('work', picture(ICONS.project), one.name, isBusy ? BUSY.out : words, toggle(!isBusy), true, rowsFor(one.name))}
+        <Button key={`out-${idOf(request)}`} plain label={`Take out ${one.name}. Now: ${words}`} onPress={() => turnTo($, request, 'out')}>
+          {faceOf('work', picture(ICONS.project), one.name, isLeaving ? BUSY.out : words, toggle(!isLeaving), true, rowsFor(one.name))}
         </Button>
       )
     }
@@ -1041,6 +1093,10 @@ export const register: Register = on => {
     // is still at the top.
     const isAbove = (host: string) => asks.some(one => !one.file && one.host === host)
     const sites = [...(mine?.open ?? []).map(one => ({ ...one, isOpen: true })), ...refused.map(host => ({ host, access: '', canClose: true, inside: undefined, isOpen: false }))]
+      .map(one => {
+        const wish = wished[idOf({ name: mine?.name ?? '', host: one.host })]
+        return { ...one, isOpen: wish?.isOpen ?? one.isOpen, isMoving: !!wish && !wish.doneAt }
+      })
     for (const { host } of sites) if (!places.includes(host)) places.push(host)
     sites.sort((a, b) => places.indexOf(a.host) - places.indexOf(b.host))
     const list: Place[] = [
@@ -1067,12 +1123,12 @@ export const register: Register = on => {
       ...(others.length ? projects : []).map(one => ({ key: `project-${one.as}`, kind: 'work' as const, rows: rowsFor(one.name), draw: () => projectCard(one) })),
       ...together.map(one => ({ key: `with-${one.folder}`, kind: without.includes(one.folder) ? ('closed' as const) : ('work' as const), rows: rowsFor(one.name), draw: () => togetherCard(one) })),
       { key: 'claude', kind: 'claude', rows: size.row, draw: () => faceOf('claude', spark(size.picture), 'Claude', 'Always open', null, false) },
-      ...sites.filter(({ host }) => !isAbove(host)).map(({ host, access, canClose, inside, isOpen }) => {
-        if (!isOpen) return { key: `shut-${host}`, kind: 'closed' as const, rows: rowsFor(host), draw: () => switched(host, false, 'You said no') }
-        const words = inside ? `Your network, ${access === 'full' ? 'read and change' : 'only read'}` : `${access === 'full' ? 'Downloads and uploads' : 'Downloads only'}${canClose ? '' : ', always'}`
+      ...sites.filter(({ host }) => !isAbove(host)).map(({ host, access, canClose, inside, isOpen, isMoving }) => {
+        if (!isOpen) return { key: `shut-${host}`, kind: 'closed' as const, rows: rowsFor(host), draw: () => switched(host, false, isMoving ? BUSY.close : 'You said no') }
+        const words = isMoving ? BUSY.reopen : inside ? `Your network, ${access === 'full' ? 'read and change' : 'only read'}` : `${access === 'full' ? 'Downloads and uploads' : 'Downloads only'}${canClose ? '' : ', always'}`
         return { key: `open-${host}`, kind: 'open' as const, rows: rowsFor(host), draw: () => (canClose ? switched(host, true, words) : faceOf('open', badge(host, size.picture), host, words, null, false, rowsFor(host))) }
       }),
-      ...given.map(({ shown, as, canClose, canAdd, isAway }) => ({ key: `file-${as}`, kind: 'open' as const, rows: rowsFor(shown), draw: () => (canClose ? switched(as, true, fileWords({ canAdd, isAway }), shown) : faceOf('open', ICONS.file, shown, 'Has a copy', null, false, rowsFor(shown))) })),
+      ...given.map(({ shown, as, canClose, canAdd, isAway }) => ({ key: `file-${as}`, kind: 'open' as const, rows: rowsFor(shown), draw: () => (canClose ? switched(as, !wished[idOf({ name: mine?.name ?? '', host: as })], wished[idOf({ name: mine?.name ?? '', host: as })] ? BUSY.back : fileWords({ canAdd, isAway }), shown) : faceOf('open', ICONS.file, shown, 'Has a copy', null, false, rowsFor(shown))) })),
       ...(isNew ? [{ key: 'kinds', kind: profile === 'web' ? ('open' as const) : ('closed' as const), rows: size.row, draw: packages }] : []),
       ...usual.map(one => ({ key: `again-${one.host}`, kind: without.includes(one.host) ? ('closed' as const) : ('open' as const), rows: rowsFor(one.host), draw: () => usualCard(one) })),
       { key: 'rest', kind: 'closed', rows: size.row, draw: () => faceOf('closed', ICONS.lock, 'All other websites', 'Closed. Claude asks you', null, false) },

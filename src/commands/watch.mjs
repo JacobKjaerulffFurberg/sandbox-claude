@@ -12,7 +12,7 @@ import { tilde } from '../self.mjs';
 import { newerCommits, projectsOf, usedTogether } from '../projects.mjs';
 import { keeper, portsIn } from '../apps.mjs';
 import { UserError } from '../errors.mjs';
-import { unsentWork } from '../work.mjs';
+import { gather } from '../outbox.mjs';
 import { hasChanged, isStuck } from '../attach.mjs';
 import { addFiles } from '../adding.mjs';
 import { answersFor, saveAnswers } from '../ask.mjs';
@@ -57,9 +57,11 @@ export async function snapshot(roots, list, work = {}, chat = null, up = null) {
 
 // The numbers come from inside the sandbox, so they can be anything. They are only ever shown.
 const count = (n) => Math.min(Math.max(n, 0), 999);
+const lookedAt = {}; // when we were last done with that, for each sandbox
 async function lookInside(name, work) {
   const box = loadState().sandboxes[name];
-  const found = await unsentWork(name, box, 15000).catch(() => null);
+  const found = await gather(name, box, { timeout: 15000 }).then((got) => got.pending).catch(() => null);
+  lookedAt[name] = Date.now();
   if (found) work[name] = { commits: count(found.ahead), unsaved: count(found.dirty), projects: Object.fromEntries(found.projects.map((p) => [p.as, { commits: count(p.ahead), unsaved: count(p.dirty) }])) };
 }
 
@@ -108,6 +110,7 @@ export async function watch(args, options) {
   const parent = process.ppid;
   let last = '';
   let next = null;
+  let gathered = 0;
   let list = [];
   let listed = 0;
   let state = -1;
@@ -126,6 +129,7 @@ export async function watch(args, options) {
         listed = Date.now();
         looked.isDue = true;
       }
+      gathered = Date.now(); // before, so that the panel knows what this can't have seen yet
       next = await snapshot(roots, list, work, options.chat, apps.up(next?.current?.name));
       // Only right after a fresh list: looking inside a sandbox that has just stopped would start it again.
       const { current } = next;
@@ -134,7 +138,11 @@ export async function watch(args, options) {
       // While Claude offers an app, or one is open, the sandbox stays awake for it.
       const wanted = current?.running ? [...next.waiting.filter((w) => w.kind === 'app').map((w) => ({ asked: w.host })), ...current.apps] : [];
       apps.keep(current?.name, [...new Set(wanted.flatMap((a) => portsIn(a.asked)))].sort(), wanted.map((a) => a.since ?? a.asked).join());
-      if (looked.isDue && current?.running && (current.name !== looked.name || state !== looked.state || Date.now() - looked.at > WORK_AGAIN)) {
+      // Something else was at work in there after we looked, for example to keep the Docker images. The work has to be
+      // looked at once more, or it could not be shown while the sandbox sleeps.
+      const usedAt = Date.parse(list.find((s) => s.name === current?.name)?.last_used_at);
+      const isStale = lookedAt[current?.name] >= looked.at && usedAt > lookedAt[current.name] + 1000;
+      if (looked.isDue && current?.running && (current.name !== looked.name || state !== looked.state || isStale || Date.now() - looked.at > WORK_AGAIN)) {
         looked = { name: current.name, state, at: Date.now() };
         lookInside(current.name, work); // not waited for: a slow sandbox must not hold up the requests
       }
@@ -144,7 +152,7 @@ export async function watch(args, options) {
       next = { problem: error instanceof UserError ? clean(error.message) : 'Docker Sandboxes does not answer. To find out why, type in a terminal: sandbox doctor' };
     }
     const line = JSON.stringify(next);
-    if (line !== last) process.stdout.write(`${line}\n`);
+    if (line !== last) process.stdout.write(`${JSON.stringify({ ...next, at: gathered })}\n`);
     last = line;
     for (const until = Date.now() + LOOK_AGAIN; Date.now() < until && (state === -1 || changedAt() === state); ) await new Promise((r) => setTimeout(r, 200));
   }
