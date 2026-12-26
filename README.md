@@ -287,7 +287,7 @@ npm run test:panel        # a few seconds, needs Claude Code
 npm run test:acceptance   # about a minute, with real sandboxes, only on a Mac
 ```
 
-The tests don't touch your own setup or your own sandboxes. To try a change for real, run `./install.sh` or `install.ps1` again. On GitHub, the first group also runs on a new Mac and a new Windows computer for every change.
+The tests don't touch your own setup or your own sandboxes. To try a change for real, run `./install.sh` or `install.ps1` again. On GitHub, the first group also runs on a new Mac and a new Windows computer for every change, without the speed tests.
 
 ## Licence
 
