@@ -63,7 +63,7 @@ export async function join(args, options) {
   if (!next) return ui.line(roots.length ? 'This chat gets a new sandbox.' : '');
   const { name, box, busy } = next;
   if (busy) return ui.line(`Sandbox ${shortName(name)} is in use by ${atWork(busy)}. Wait for it: just type your task, and it starts when the other one is done. Or press New sandbox in the panel.`);
-  ui.line(`Reusing sandbox ${shortName(name)}, ${usedFor(box)}. For a clean one, type /box new`);
+  ui.line(`Reusing sandbox ${shortName(name)}, ${usedFor(box)}. For a clean one, type /sandboxed new`);
 }
 
 const howMany = (n) => (n === 1 ? 'newest commit' : `${n} newest commits`);
@@ -82,7 +82,7 @@ async function reuse(name, folder, box) {
       if (isMoved) said.push(count ? `It has your ${howMany(count)} of ${clean(repoName)} now.` : `It has ${clean(repoName)} as it is on ${clean(repo.branch)} now.`);
       if (mine?.ahead) said.push(`It still has ${plural(mine.ahead, 'commit')} in ${clean(repoName)} that you did not send.`);
       else if (mine && !isClean) said.push(`It still has work in ${clean(repoName)} that is not committed.`);
-      if (!isMoved && !isSame) said.push(getProfile(box.profile).history === 'none' ? `So your ${count ? howMany(count) : 'newest code'} of ${clean(repoName)} did not come in. Send that work first, or type \`/box new\` in a new chat.` : `So ${clean(repoName)} did not change. To bring in your ${count ? howMany(count) : 'newest code'}, tell Claude: Merge computer/${clean(repo.branch)}`);
+      if (!isMoved && !isSame) said.push(getProfile(box.profile).history === 'none' ? `So your ${count ? howMany(count) : 'newest code'} of ${clean(repoName)} did not come in. Send that work first, or type \`/sandboxed new\` in a new chat.` : `So ${clean(repoName)} did not change. To bring in your ${count ? howMany(count) : 'newest code'}, tell Claude: Merge computer/${clean(repo.branch)}`);
       left.push(...leftOut(repo));
     } catch (error) {
       said.push(`Your newest commits of ${clean(repoName)} could not be brought in: ${clean(error.message)}`);
@@ -104,7 +104,7 @@ async function boxFor(folder, options, text, emit) {
   if (!owned && !roots.length) throw notGit('sandbox terminal ~/code/my-app');
   for (let isWaiting = false; ; await new Promise((r) => setTimeout(r, 1000))) {
     const next = sandboxFor(chat, roots, await sbx.list());
-    if (owned && !next?.isMine) throw new UserError('The sandbox of this chat was deleted.', { next: 'Open a new chat, and type /box there.' });
+    if (owned && !next?.isMine) throw new UserError('The sandbox of this chat was deleted.', { next: 'Open a new chat, and type /sandboxed there.' });
     if (!next) break;
     const { name, box, isMine, busy } = next;
     if (!busy && takeTurn(name, chat, about)) {

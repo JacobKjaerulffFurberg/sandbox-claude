@@ -96,13 +96,13 @@ Left out of a folder: .git, and files that look like passwords or keys. A link t
 
 ## The panel
 
-It stands beside the chat, and shows what you can reach. If they can't find it, they type /box in the Claude chat about this project, on their own computer.
+It stands beside the chat, and shows what you can reach. If they can't find it, they type /sandboxed in the Claude chat about this project, on their own computer.
 
 If they ask how, these are the ways. They do them, not you:
 
 - Send the work: the button "Review and send" in the panel. It shows up when there are new commits. In a terminal: sandbox send ${name}
-- Go on in this sandbox from a new chat, with their newest commits: open a new chat and type /box
-- Start with a clean, new sandbox: open a new chat and type /box new . Without npm, Debian packages and web search: /box strict
+- Go on in this sandbox from a new chat, with their newest commits: open a new chat and type /sandboxed
+- Start with a clean, new sandbox: open a new chat and type /sandboxed new . Without npm, Debian packages and web search: /sandboxed strict
 - Use a terminal instead of the chat: sandbox terminal
 - See all sandboxes, with their memory and disk, and turn them off or delete them: the button "All" in the panel. In a terminal: sandbox
 

@@ -42,7 +42,7 @@ export async function plan({ shortcuts = true } = {}) {
   }
   if (!(await isInstalled({ shortcuts }))) {
     changes.push({
-      what: isOlderInstalled() ? 'Update the sandbox tool to this version' : shortcuts ? 'Add /box to Claude, and sandbox to the terminal' : 'Put the sandbox tool in its own folder',
+      what: isOlderInstalled() ? 'Update the sandbox tool to this version' : shortcuts ? 'Add /sandboxed to Claude, and sandbox to the terminal' : 'Put the sandbox tool in its own folder',
       how: `sandbox install${shortcuts ? '' : ' --no-shortcuts'}`,
       run: () => install([], { 'no-shortcuts': !shortcuts, quiet: true }),
     });
@@ -91,7 +91,7 @@ export async function setup(_args, options) {
     await doctor([], {});
   }
   ui.next([
-    ...(options['no-shortcuts'] ? [] : [['Restart Claude. Then, in a chat about your project, open the panel', '/box']]),
+    ...(options['no-shortcuts'] ? [] : [['Restart Claude. Then, in a chat about your project, open the panel', '/sandboxed']]),
     ['Or in a terminal, from a project folder', 'sandbox terminal'],
   ]);
   ui.note(`To undo: sandbox uninstall. Backups are in ${tilde(paths.backups)}.`);

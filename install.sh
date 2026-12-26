@@ -36,7 +36,7 @@ if [ ${#missing[@]} -gt 0 ]; then
   echo "After that, these change on this computer, if they are not like this yet:"
   echo "  - All websites are blocked for sandboxes by default"
   echo "  - Sandboxes can't use your SSH keys, browser or copied text (Docker Sandboxes restarts)"
-  echo "  - /box in Claude, and sandbox in the terminal"
+  echo "  - /sandboxed in Claude, and sandbox in the terminal"
   [ "$check" = no ] || { echo "Nothing was changed. To set it up, run this again without --check."; exit 3; }
   if [ "$yes" = no ]; then
     [ -t 0 ] || stop "This needs a yes before it installs anything." "If you agree with the list above, run: ./install.sh --yes"

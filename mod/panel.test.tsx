@@ -26,7 +26,7 @@ type Line = View | { problem: string } | (() => Promise<unknown>)
 // Stands in for Claude Code and for the sandbox program. "lines" is what "sandbox watch" prints.
 function engine(on: any, lines: Line[], answers: Record<string, unknown> = {}) {
   const clock = mock.clock(on)
-  const seen = { clock, ran: [] as string[][], tools: [] as any[], said: [] as any[], toasts: [] as string[], focus: [] as string[], opened: 0, root: '/code/shop', watched: [] as string[], talks: [] as any[], model: 0, turns: (answers.turns as number) ?? 0 }
+  const seen = { clock, ran: [] as string[][], tools: [] as any[], said: [] as any[], toasts: [] as string[], focus: [] as string[], names: [] as string[], opened: 0, root: '/code/shop', watched: [] as string[], talks: [] as any[], model: 0, turns: (answers.turns as number) ?? 0 }
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
   on('session.root', () => ({ value: seen.root }))
   on('session.id', () => ({ value: 'chat-1' }))
@@ -44,6 +44,7 @@ function engine(on: any, lines: Line[], answers: Record<string, unknown> = {}) {
   on('ui.notify', () => ({ value: { isSent: false, reason: 'no-surface' } }))
   on('ui.log', () => ({ value: undefined }))
   on('command.run', () => ({ text: 'the written instructions' }))
+  on('command.register', (_: unknown, e: any) => (seen.names.push(e.name), { value: { command: e.name } }))
   on('process.spawn', async function* (_: unknown, e: any) {
     const isTalk = e.argv[1] === 'talk'
     if (isTalk) seen.talks.push({ args: e.argv.slice(2), ...JSON.parse(e.input) })
@@ -62,7 +63,7 @@ function engine(on: any, lines: Line[], answers: Record<string, unknown> = {}) {
 }
 const begin = async ($: any, seen: any, surface: string, args = '') => {
   await $.session.start({ cwd: '/code/shop', surface, isInteractive: true })
-  const said = await $.command.run({ command: 'box', args })
+  const said = await $.command.run({ command: 'sandboxed', args })
   await seen.clock.advance(100) // lets the first line of "watch" arrive
   return said
 }
@@ -262,7 +263,7 @@ test('without a map, the kinds of sandbox are words and buttons', async ($, on) 
 for (const [surface, key] of [['desktop', 'packages'], ['terminal', 'kind-web']] as const) {
   test(`${surface}: a new chat goes on in the sandbox of the project, and says what it was used for`, async ($, on) => {
     const other = { ...box, isMine: false, used: 'last used 2 hours ago for "Add gift cards"', newer: [{ name: 'shop', commits: 2 }], wantsToSend: '2026-12-25T10:00:00Z' }
-    const says = 'Reusing sandbox k3fz, last used 2 hours ago for "Add gift cards". For a clean one, type /box new'
+    const says = 'Reusing sandbox k3fz, last used 2 hours ago for "Add gift cards". For a clean one, type /sandboxed new'
     const seen = engine(on, [{ ...some, current: other }], { run: (argv: string[]) => ({ exitCode: 0, stdout: argv[0] === 'join' ? `${says}\n` : '', stderr: '' }) })
     expect((await begin($, seen, surface)).text).toContain(says)
     const ui = await $.ui.mount({ ...PANE, surface })
@@ -270,7 +271,7 @@ for (const [surface, key] of [['desktop', 'packages'], ['terminal', 'kind-web']]
     await has(ui, /shop has 2 newer commits\. Your first message brings that in/)
     // What Claude finished for another chat doesn't open by itself here.
     expect([commands(seen), seen.toasts]).toEqual([[], []])
-    for (const args of ['new', 'strict', 'continue', 'continue shop-ab23']) await $.command.run({ command: 'box', args })
+    for (const args of ['new', 'strict', 'continue', 'continue shop-ab23']) await $.command.run({ command: 'sandboxed', args })
     expect(wishes(seen)).toEqual(['join --chat=chat-1', 'join --new --chat=chat-1', 'join --kind=strict --chat=chat-1', 'join --any --chat=chat-1', 'join shop-ab23 --chat=chat-1'])
     await ui.unmount()
   })
@@ -291,7 +292,7 @@ for (const [surface, key] of [['desktop', 'packages'], ['terminal', 'kind-web']]
 const news = (...all: unknown[]) => all as Line[]
 const step = { is: 'step', id: 'toolu_1', kind: 'run', about: 'npm test' }
 
-test('after /box, what the person types goes to the sandbox, and the Claude on this computer is not asked', async ($, on) => {
+test('after /sandboxed, what the person types goes to the sandbox, and the Claude on this computer is not asked', async ($, on) => {
   const seen = engine(on, [calm], { talk: [news({ is: 'in', name: 'shop-k3fz' }, { is: 'block' }, { is: 'text', text: 'I run ' }, { is: 'text', text: 'the tests.' }, step, { is: 'stop' }, { is: 'done', id: 'toolu_1', ok: true, text: '12 passed' }, { is: 'block' }, { is: 'text', text: 'All good.' }, { is: 'stop' }, { is: 'end', ok: true })] })
   await begin($, seen, 'desktop')
   const first = await talkTo($, seen, 'Run the tests')
@@ -303,14 +304,14 @@ test('after /box, what the person types goes to the sandbox, and the Claude on t
   // The chat holds text from the sandbox now. So it can't go back, and the tools of this computer stay off.
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ key: 'chat' })).toBe(undefined)
-  expect((await $.command.run({ command: 'box', args: 'new' })).text).toContain('stays in its own sandbox')
+  expect((await $.command.run({ command: 'sandboxed', args: 'new' })).text).toContain('stays in its own sandbox')
   await hasNot(ui, /Not started/)
   expect((await $.tool.call({ tool: 'Bash', command: 'open -a Calculator' } as never)).deny).toContain('the tools of this computer are off')
   expect(seen.tools).toEqual([])
   await ui.unmount()
 })
 
-test('an old chat that is opened again gets its news, also without typing /box', async ($, on) => {
+test('an old chat that is opened again gets its news, also without typing /sandboxed', async ($, on) => {
   // What Claude Code keeps with the chat. Nothing else is left after a restart of the app.
   on('state.get', async (_: unknown, e: any, next: any) => (e.key === 'seat' ? { value: { value: { shape: 'seat-1', value: { chat: 'chat-1', hasTalked: true } }, version: 1 } } : next(e)))
   const seen = engine(on, [some])
@@ -511,7 +512,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.press({ key: 'sure-blog-a1b2' })
     // Nobody can look into this one, so the first question says it, and is the only one.
     await ui.press({ key: 'remove-other' })
-    await has(ui, /not made with \/box, so nobody can tell/)
+    await has(ui, /not made with \/sandboxed, so nobody can tell/)
     await ui.press({ key: 'sure-other' })
     expect(did()).toEqual(['stop tune-c3d4', 'remove blog-a1b2', 'remove other --anyway'])
     // It measures again by itself, until the person goes back.
@@ -548,11 +549,28 @@ test('a sandbox with work that was not sent is only deleted after a second yes, 
   await ui.unmount()
 })
 
-test('/box delete asks about the sandbox of this chat, and an unknown word never goes to Claude in there', async ($, on) => {
+test('the old name /box does the same', async ($, on) => {
+  const seen = engine(on, [none])
+  await $.session.start({ cwd: '/code/shop', surface: 'desktop', isInteractive: true })
+  expect(seen.names).toEqual(['box'])
+  expect((await $.command.run({ command: 'box', args: 'delete' })).text).toContain('Delete button')
+  expect(seen.opened).toBe(1)
+})
+
+test('where no panel can be shown, /box says to type the full name', async ($, on) => {
+  const seen = engine(on, [none], { isPlaced: false })
+  on('ui.panes', () => ({ value: [] }))
+  await $.session.start({ cwd: '/code/shop', surface: 'desktop', isInteractive: true })
+  const said = $.command.run({ command: 'box', args: '' })
+  for (let i = 0; i < 60; i += 1) await seen.clock.advance(100)
+  expect((await said).text).toContain('Type /sandboxed instead')
+})
+
+test('/sandboxed delete asks about the sandbox of this chat, and an unknown word never goes to Claude in there', async ($, on) => {
   const seen = engine(on, [calm], { run: (args: string[]) => ({ exitCode: 0, stderr: '', stdout: args[0] === 'list' ? JSON.stringify(many) : 'ok' }) })
   await begin($, seen, 'desktop')
-  expect((await $.command.run({ command: 'box', args: 'remov' })).text).toContain('There is no /box remov')
-  expect((await $.command.run({ command: 'box', args: 'delete' })).text).toContain('Delete button')
+  expect((await $.command.run({ command: 'sandboxed', args: 'remov' })).text).toContain('There is no /sandboxed remov')
+  expect((await $.command.run({ command: 'sandboxed', args: 'delete' })).text).toContain('Delete button')
   await seen.clock.advance(100)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await has(ui, /^Delete it, with this chat/)
@@ -609,7 +627,7 @@ test('in a new chat the window connects after the command, and the panel still c
   let isConnected = false
   on('ui.panes', () => ({ value: [{ id: 'sandbox', title: 'Sandbox', isShown: isConnected, isFocused: false, isPlaced: isConnected }] }))
   await $.session.start({ cwd: '/code/shop', surface: null, isInteractive: false })
-  const said = $.command.run({ command: 'box', args: '' })
+  const said = $.command.run({ command: 'sandboxed', args: '' })
   await seen.clock.advance(1000)
   isConnected = true
   await seen.clock.advance(1000)
@@ -626,7 +644,7 @@ test('the app starts a chat in an empty folder and moves it to the project: the 
   seen.root = '/empty/spare-1'
   await $.session.start({ cwd: '/empty/spare-1', surface: 'desktop', isInteractive: true })
   seen.root = '/code/shop' // moved before the first command, without a word
-  await $.command.run({ command: 'box', args: '' })
+  await $.command.run({ command: 'sandboxed', args: '' })
   await seen.clock.advance(100)
   expect(seen.watched).toEqual(['/code/shop'])
   seen.root = '/code/other' // moved while the panel is open
@@ -641,7 +659,7 @@ test('where no panel can be shown, the written instructions take over, but a lat
   on('ui.panes', () => ({ value: [] }))
   on('session.attach', (_: unknown, e: any) => ({ clientId: e.clientId }))
   await $.session.start({ cwd: '/code/shop', surface: null, isInteractive: false })
-  const said = $.command.run({ command: 'box', args: '' })
+  const said = $.command.run({ command: 'sandboxed', args: '' })
   await seen.clock.advance(6000)
   expect((await said).text).toBe('the written instructions')
   await $.session.attach({ surface: 'desktop', clientId: 'desktop:1' })

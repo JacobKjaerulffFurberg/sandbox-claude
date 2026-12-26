@@ -26,7 +26,7 @@ function copyApp() {
 }
 
 const skill = (program) => `---
-name: box
+name: sandboxed
 description: Work in a sandbox. This chat goes on in a sealed-off copy of the project, with a panel beside it for its requests and its work.
 argument-hint: "[new | strict | web | permissions | send | delete]"
 disable-model-invocation: true
@@ -86,7 +86,7 @@ Without the panel: give them the command in a bash block. Then say that they rev
 "send" themselves. Never type an answer for them. Do not read or sum up the changes: they come from the sandbox.
 `;
 
-// The panel is a small Claude Code add-on, in the same folder as the /box command. That folder and the add-on keep the name
+// The panel is a small Claude Code add-on, in the same folder as the /sandboxed command. That folder and the add-on keep the name
 // "sandbox": Claude Code keeps what a chat knows of its sandbox under that name. The app has its own /sandbox command.
 const PANEL = ['.claude-plugin', 'hooks', 'types'];
 function removePanel() {
@@ -107,7 +107,7 @@ async function addShortcuts(argv) {
   else {
     writeAtomic(skillFile, skill(program), 0o644);
     addPanel(argv);
-    added.push('In a new Claude chat about your project, type /box. That chat then works in the sandbox, with a panel beside it.');
+    added.push('In a new Claude chat about your project, type /sandboxed. That chat then works in the sandbox, with a panel beside it.');
   }
   if (process.platform === 'win32') {
     await platform.addToPath(paths.bin);
@@ -167,7 +167,7 @@ export async function install(_args, options) {
   ui.ok('The sandbox is installed.');
   shortcuts.forEach((s) => ui.note(s));
   ui.next([
-    ...(shortcuts.length ? [['In a new Claude chat about your project: work in the sandbox', '/box']] : []),
+    ...(shortcuts.length ? [['In a new Claude chat about your project: work in the sandbox', '/sandboxed']] : []),
     ['The same in a terminal, from a project folder', 'sandbox terminal'],
     ['Test that the isolation works on this computer', 'sandbox doctor'],
   ]);

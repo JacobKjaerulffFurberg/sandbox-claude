@@ -38,7 +38,7 @@ After the change we made both again. The check closed 9 websites for Codex ("str
 | Part | Where |
 |---|---|
 | Everything about how Claude works: its name for Docker, websites, settings, how a chat starts, and how its answers are read | `src/agents/claude.mjs`. This is the file to copy for another tool |
-| The panel and `/box` | `mod/`, `src/commands/install.mjs`, `src/paths.mjs`. It holds no rules of its own: it only runs `sandbox` commands and shows the answer. We leave it as it is |
+| The panel and `/sandboxed` | `mod/`, `src/commands/install.mjs`, `src/paths.mjs`. It holds no rules of its own: it only runs `sandbox` commands and shows the answer. We leave it as it is |
 | The word "Claude" in messages | Most files. Only text |
 
 A test (`only src/agents knows how Claude Code works`) fails when this spreads again.

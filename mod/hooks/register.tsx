@@ -238,7 +238,7 @@ async function arrive($: EngineInterface, next: View) {
   const isShown = !isClosedByPerson && (await open($)).isPlaced
   const more = fresh.length > 1 ? ` and ${fresh.length - 1} more` : ''
   const what = fresh[0]?.file ? called(fresh[0]) : fresh[0]?.host
-  const text = `${fresh[0]?.kind === 'app' ? `Your app runs in the sandbox: ${what}` : `Claude in the sandbox asks for ${what}`}${more}.${isShown ? '' : ' To answer, type /box'}`
+  const text = `${fresh[0]?.kind === 'app' ? `Your app runs in the sandbox: ${what}` : `Claude in the sandbox asks for ${what}`}${more}.${isShown ? '' : ' To answer, type /sandboxed'}`
   $.ui.toast(text)
   await $.ui.notify(text, { title: TITLE, key: 'request' }).catch(() => {})
 }
@@ -428,7 +428,7 @@ async function act($: EngineInterface, kind: Exclude<Doing['kind'], 'ask'>, name
   const worked = await run($, anyway ? [kind, name, '--anyway'] : [kind, name], text => (why = text))
   await measure($).catch(() => {})
   await update($, doing, () => (why ? { kind: 'ask', name, why } : null))
-  if (worked) await say($, `${DONE[kind]}${kind === 'remove' && isOwn ? ' This chat ends with it. To go on, type /box in a new chat.' : ''}`, 'done')
+  if (worked) await say($, `${DONE[kind]}${kind === 'remove' && isOwn ? ' This chat ends with it. To go on, type /sandboxed in a new chat.' : ''}`, 'done')
 }
 
 // This chat takes its place in the sandbox: from now on, what the person types here goes to Claude in there. It stays so
@@ -471,10 +471,12 @@ const isFresh = async ($: EngineInterface) => (await $.session.turns()) === 0
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     folder = e.cwd
+    // The old, short name. If something else on this computer has it, that one keeps it.
+    await $.command.register({ name: 'box', description: 'The same as /sandboxed', argumentHint: '[new | strict | web | permissions | send | delete]', isHidden: true }).catch(() => {})
     await settle($)
     await locate($)
     await update($, isFleet, () => false)
-    // An old chat that is opened again still belongs to its sandbox, also when nobody typed /box since the app started.
+    // An old chat that is opened again still belongs to its sandbox, also when nobody typed /sandboxed since the app started.
     if (isSeated || (await read($, isOn))) follow($)
     if (await read($, isOn)) void open($)
     return next(e)
@@ -573,18 +575,21 @@ export const register: Register = on => {
     )
   })
 
-  on('command.run', { command: 'box' }, async ($, e, next) => {
+  on('command.run', { command: ['sandboxed', 'box'] }, async ($, e, next) => {
     const [word = '', name = ''] = e.args.trim().split(/\s+/)
     if (!['', 'new', 'continue', 'permissions', 'strict', 'web', 'send', 'delete'].includes(word)) {
       // In a sandbox chat this would go to Claude in there, who knows nothing about it.
       if (!isSeated) return next(e)
-      return { text: `There is no /box ${word}. You can type /box, or add one of these: new, strict, web, permissions, send, delete.`, isTextDisplayOnly: true }
+      return { text: `There is no /sandboxed ${word}. You can type /sandboxed, or add one of these: new, strict, web, permissions, send, delete.`, isTextDisplayOnly: true }
     }
     isClosedByPerson = false
     await update($, isFleet, () => false)
     await locate($)
     await update($, isOn, () => true)
-    if (!(await show($))) return next(e) // the written instructions take over
+    if (!(await show($))) {
+      // The written instructions take over. They only belong to the full name.
+      return e.command === 'box' ? { text: 'The panel can\'t be shown here. Type /sandboxed instead.', isTextDisplayOnly: true } : next(e)
+    }
     follow($)
     if (word === 'delete') {
       const now = await read($, view)
@@ -606,7 +611,7 @@ export const register: Register = on => {
       if (target) void look($, target)
     }
     const text = wantsOther && isTaken ? 'This chat stays in its own sandbox. For another one, open a new chat and type the same there.'
-      : isSeated ? `${gets && `${gets}\n\n`}This chat works in the sandbox now. Type your task here. Claude there has a copy of your project. Name anything else it should look at or work on, such as another project, and it asks you in the panel.` : 'The sandbox panel is open. To go on with this chat in the sandbox, press Use this chat there. Or type /box in a new chat.'
+      : isSeated ? `${gets && `${gets}\n\n`}This chat works in the sandbox now. Type your task here. Claude there has a copy of your project. Name anything else it should look at or work on, such as another project, and it asks you in the panel.` : 'The sandbox panel is open. To go on with this chat in the sandbox, press Use this chat there. Or type /sandboxed in a new chat.'
     return { text, isTextDisplayOnly: true }
   })
 
@@ -758,7 +763,7 @@ export const register: Register = on => {
         <Box flexShrink={0}>{button(key, label, words, onPress, 'primary')}</Box>
       </Box>
     )
-    // A chat that had messages before /box: in, and out again as long as nothing was said there.
+    // A chat that had messages before /sandboxed: in, and out again as long as nothing was said there.
     const chatBar =
       !at ? bar('chat', ICONS.chat, 'This chat is not in the sandbox yet.', 'Use this chat', 'Use this chat in the sandbox', () => sit($, true), TINT.claude)
       : at.wasNormal && !at.hasTalked ? bar('chat', ICONS.chat, 'Your next message goes to the sandbox.', 'Undo', 'Undo: take this chat out of the sandbox', () => stand($), TINT.claude)
@@ -769,7 +774,7 @@ export const register: Register = on => {
     const newer = (box?.newer ?? []).map(one => `${one.name} has ${one.commits} newer commit${one.commits === 1 ? '' : 's'}`).join(', ')
     const by = box?.busy ? (box.busy.isTerminal ? 'an open terminal' : `another chat${box.busy.about ? `: "${box.busy.about}"` : ''}`) : ''
     const hints = [
-      isWaiting && !by ? `Reusing this sandbox${box.used ? `, ${box.used}` : ''}. For a clean one, type /box new` : '',
+      isWaiting && !by ? `Reusing this sandbox${box.used ? `, ${box.used}` : ''}. For a clean one, type /sandboxed new` : '',
       newer ? `${newer}. ${isWaiting ? 'Your first message brings that in, if all work here was sent' : 'A new chat brings that in, or tell Claude: Merge my newest commits'}` : '',
       by && !isWaiting && at ? `In use by ${by}. Your next message starts when that is done` : '',
     ].filter(Boolean)
@@ -818,7 +823,7 @@ export const register: Register = on => {
       <Box justifyContent="space-between" alignItems="center" gap={1}>
         <Box flexShrink={1} flexDirection="column">
           <Text bold size="heading" wrap="wrap">{project}</Text>
-          <Text dimColor size="footnote">{mine ? `${mine.title} sandbox ${short(mine.name)}` : at?.hasTalked && !now.making ? 'The sandbox of this chat is gone. For another one, type /box in a new chat' : `New ${PROFILES[profile].toLowerCase()} sandbox. It starts with your first message`}</Text>
+          <Text dimColor size="footnote">{mine ? `${mine.title} sandbox ${short(mine.name)}` : at?.hasTalked && !now.making ? 'The sandbox of this chat is gone. For another one, type /sandboxed in a new chat' : `New ${PROFILES[profile].toLowerCase()} sandbox. It starts with your first message`}</Text>
         </Box>
         <Box flexShrink={0} alignItems="center" gap={1}>
           <Box borderStyle={Svg ? 'round' : undefined} borderColor={isRunning ? TINT.open : 'promptBorder'} paddingX={1} paddingY={0} backgroundColor={Svg && isRunning ? `${TINT.open}1f` : undefined}>

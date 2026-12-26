@@ -1,4 +1,4 @@
-// One chat. After /box, everything the person types in this chat goes to Claude in the sandbox, and what that Claude
+// One chat. After /sandboxed, everything the person types in this chat goes to Claude in the sandbox, and what that Claude
 // says and does is shown here. The Claude on this computer is not asked anything any more, and its tools are refused.
 // Nothing that comes back is run here: a step in the sandbox is shown as a call of one of the tools below, which do nothing.
 import type { EngineInterface, TurnStepChunk, TurnStepInput, TurnStepResult } from 'claude-code'

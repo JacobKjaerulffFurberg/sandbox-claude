@@ -1,14 +1,16 @@
-# Sandbox for Claude Code
+# Sandboxed
 
-Let Claude Code work on your projects without asking for permission at every step, in a sealed-off Linux machine that only has a **copy** of them.
+Let an AI coding agent work on your projects without asking for permission at every step, in a sealed-off Linux machine that only has a **copy** of them.
+
+> **Today it only works with Claude Code.** The goal is a sandbox for any coding agent, such as Codex or opencode. [Which agents work](#which-agents-work) says how far that is.
 
 **Any language, any framework.** If your project has a `Dockerfile` or a `compose.yaml`, Claude builds and runs it with that. There is nothing to configure.
 
 **You need** a Mac with an Apple chip or a Windows 11 PC, Claude Code with a Claude plan, a project in Git, and a free Docker account.
 
-**Start:** paste this in Claude Code. When it is done, open a new chat about your project and type `/box`.
+**Start:** paste this in Claude Code. When it is done, open a new chat about your project and type `/sandboxed`.
 
-> Set up the sandbox from https://github.com/JacobKjaerulffFurberg/sandbox-claude on this computer. Clone it, read SETUP.md, and follow it.
+> Set up the sandbox from https://github.com/JacobKjaerulffFurberg/sandboxed on this computer. Clone it, read SETUP.md, and follow it.
 
 - Claude can't see your other files, SSH keys, GitHub login, browser or network.
 - It can only reach the websites you choose. When it needs one more, it asks, and you click **Allow** or **Keep closed**.
@@ -19,6 +21,20 @@ Let Claude Code work on your projects without asking for permission at every ste
 ![Left, the panel beside the chat: a map with three projects, what is open, and a request from Claude to answer. Right, the review: what changed in each project, and one button to send three pull requests](docs/panel.jpg)
 
 ## Is it ready?
+
+### Which agents work
+
+| | |
+|---|---|
+| **Claude Code** | Works, with a panel beside the chat |
+| **Codex, opencode** | Not yet. We made test sandboxes for both. Copying projects, asking for websites and the review worked when we ran the commands by hand, but neither agent has done real work in one |
+| **Other agents** | Not tried |
+
+The sandbox itself is Docker, Git and plain commands, so most of it doesn't depend on Claude. What does is in one file, `src/agents/claude.mjs`, and in the panel. Another agent needs a file like that, a sign-in, and a few fixes. It would start in the terminal, without the panel. The plan is in [HARNESSES.md](HARNESSES.md), and help is welcome.
+
+The rest of this page is about Claude Code.
+
+### Which computers work
 
 | | |
 |---|---|
@@ -34,14 +50,14 @@ You need Claude Code (in Claude Desktop, a terminal or VS Code) with a Claude pl
 
 Open Claude Code on your computer and paste this:
 
-> Set up the sandbox from https://github.com/JacobKjaerulffFurberg/sandbox-claude on this computer. Clone it, read SETUP.md, and follow it.
+> Set up the sandbox from https://github.com/JacobKjaerulffFurberg/sandboxed on this computer. Clone it, read SETUP.md, and follow it.
 
 Claude shows you what will change and asks before it does anything. You do two things yourself: sign in to Docker (a free account is enough), and sign in to Claude in your first sandbox.
 
 ### By hand
 
 ```bash
-git clone https://github.com/JacobKjaerulffFurberg/sandbox-claude sandbox
+git clone https://github.com/JacobKjaerulffFurberg/sandboxed sandbox
 cd sandbox
 ./install.sh
 ```
@@ -51,7 +67,7 @@ cd sandbox
 On **Windows**, use PowerShell, and `install.ps1` in place of `install.sh`:
 
 ```powershell
-git clone https://github.com/JacobKjaerulffFurberg/sandbox-claude sandbox
+git clone https://github.com/JacobKjaerulffFurberg/sandboxed sandbox
 cd sandbox
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
@@ -71,7 +87,7 @@ To update, run `git pull` and then `./install.sh` (on Windows `install.ps1`, as 
 Open a new Claude chat about your project and type:
 
 ```
-/box
+/sandboxed
 ```
 
 That is all. This chat now works in the sandbox. Type your task, as in any other chat. The first message starts the sandbox, which takes about ten seconds.
@@ -83,7 +99,7 @@ A panel opens beside the chat, and stays up to date:
 - **Review and send** shows up when there is new work.
 - **−** and **+** zoom the map out and in.
 
-You can start to work at once: web search is on, and so are npm and Linux packages. For anything else, such as Python or Java packages, Claude asks. For no websites at all, switch **Basic downloads** off before your first message, or type `/box strict`.
+You can start to work at once: web search is on, and so are npm and Linux packages. For anything else, such as Python or Java packages, Claude asks. For no websites at all, switch **Basic downloads** off before your first message, or type `/sandboxed strict`.
 
 You don't set anything up in advance. Just say it:
 
@@ -103,15 +119,15 @@ Claude finds the projects by name beside your project, asks for them, and change
 
 A project must use Git, and only what is committed in it comes along.
 
-**Next time, just type `/box` again.** A new chat goes on in the sandbox that your project has, so what is installed and allowed there stays. It says what the sandbox was used for last, and brings in your newest commits.
+**Next time, just type `/sandboxed` again.** A new chat goes on in the sandbox that your project has, so what is installed and allowed there stays. It says what the sandbox was used for last, and brings in your newest commits.
 
 - **Work in there that you did not send?** It stays, and your new commits wait. To bring them in, tell Claude: `Merge my newest commits`.
 - **Another chat is at work in it?** Your message waits until that is done, or you press **New sandbox** in the panel.
-- **Want a clean one?** Type `/box new`. Do that too when something in the old one can't be trusted any more.
+- **Want a clean one?** Type `/sandboxed new`. Do that too when something in the old one can't be trusted any more.
 
-To delete one, type `/box delete`, or press **All** in the panel. In a terminal, type `sandbox`. In VS Code or a terminal, the panel is a list.
+To delete one, type `/sandboxed delete`, or press **All** in the panel. In a terminal, type `sandbox`. In VS Code or a terminal, the panel is a list.
 
-In a chat that already has messages, `/box` only opens the panel. Press **Use this chat** to go on in the sandbox. Claude there doesn't know what you talked about before.
+In a chat that already has messages, `/sandboxed` only opens the panel. Press **Use this chat** to go on in the sandbox. Claude there doesn't know what you talked about before.
 
 **No project at hand?** [example/](example/) has two small ones that belong together, a page in Python and an API in Go. In our test, the app was running 51 seconds after the first message.
 
@@ -123,7 +139,7 @@ Go to a project folder and run:
 sandbox terminal
 ```
 
-Type `/exit` to leave. A short menu then lets you send the work, open a blocked website, go back to the same chat, or delete the sandbox. The next day, run the same command and press Enter to go on. It starts with the same things as `/box`. For no websites at all, use `sandbox terminal --profile strict`.
+Type `/exit` to leave. A short menu then lets you send the work, open a blocked website, go back to the same chat, or delete the sandbox. The next day, run the same command and press Enter to go on. It starts with the same things as `/sandboxed`. For no websites at all, use `sandbox terminal --profile strict`.
 
 If Claude ever says that you are not logged in, also in the chat: run `sandbox terminal` in your project folder, and type `/login` there. Later sandboxes are then signed in too.
 
@@ -234,7 +250,7 @@ If you see a message about `sbx policy approval`, don't use it. It skips the che
 
 | | strict | web |
 |---|---|---|
-| In a chat | `/box strict`, or switch **Basic downloads** off | `/box` |
+| In a chat | `/sandboxed strict`, or switch **Basic downloads** off | `/sandboxed` |
 | In a terminal | `sandbox terminal --profile strict` | `sandbox terminal` |
 | Websites | Claude only | Claude, npm, Linux packages |
 | Uploads to those sites | | Blocked |
@@ -251,10 +267,10 @@ If you see a message about `sbx policy approval`, don't use it. It skips the che
 - **Shared drives:** is the drive or your VPN off? The panel says so, and the folder comes back with your next message after it is on again. To eject a USB drive, take the folder back first. Choose a small folder: Claude can read everything in it, and what you put in there later too, also a file with a password.
 - **Files for a shared folder:** ask for it, for example `Put the report in /Volumes/team/reports`. You allow that folder once. Claude can then add new documents, data and pictures, but never change or delete a file. It can't add anything to a Git project, or files that can run, such as scripts. Your computer treats them as downloaded files.
 - **Uncommitted work inside the sandbox is never sent.** Ask Claude to commit it.
-- **Website blocked?** Answer in the `/box` panel. Allow it only if you know the website and why Claude needs it.
+- **Website blocked?** Answer in the `/sandboxed` panel. Allow it only if you know the website and why Claude needs it.
 - **Claude did not go on?** It waits nine minutes for an answer. After that, type `Try again` in its chat.
 - **"This folder is not a Git project"?** Ask Claude: `Turn this folder into a Git project, with a first commit`.
-- **`/sandbox` opens something else?** That is a command of Claude itself, with its own settings. This tool is `/box`.
+- **`/sandbox` opens something else?** That is a command of Claude itself, with its own settings. This tool is `/sandboxed`, or `/box` for short.
 - **A normal chat again?** Open a new one. A chat that worked in the sandbox stays there, also after a restart. `/clear` starts over in the same sandbox.
 - **MCP servers don't work?** They are turned off in every sandbox, because they can lead to your browser and other apps.
 - **Accessibility:** every status is a word, never only a colour. The commands have no spinners or arrow-key menus, and every button in the panel has a full name for a screen reader. `--plain` or `NO_COLOR=1` turns colour off.

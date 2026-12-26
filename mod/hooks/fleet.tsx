@@ -75,11 +75,11 @@ export function drawFleet(fleet: Fleet | null, { ui, isDesktop, button, here, do
   const isLast = (one: FleetBox) => !!doing?.why || !one.title
   const question = (one: FleetBox) =>
     doing?.why ? `${doing.why} Delete it anyway? This can't be undone.`
-    : !one.title ? "Delete it, with everything in it? It was not made with /box, so nobody can tell if it has work that you still need. This can't be undone."
+    : !one.title ? "Delete it, with everything in it? It was not made with /sandboxed, so nobody can tell if it has work that you still need. This can't be undone."
     : `Delete it, with ${one.name === here ? 'this chat' : 'its chat'}? Your own projects do not change. If it has work that you did not send, you are asked again.`
   const draw = (one: FleetBox) => {
     const mine = doing?.name === one.name ? doing.kind : null
-    const about = [one.title ? `${one.title} sandbox ${one.name.slice(-4)}` : 'Not made with /box', one.name === here ? 'open here' : one.made ? `made ${one.made}` : ''].filter(Boolean).join(', ')
+    const about = [one.title ? `${one.title} sandbox ${one.name.slice(-4)}` : 'Not made with /sandboxed', one.name === here ? 'open here' : one.made ? `made ${one.made}` : ''].filter(Boolean).join(', ')
     return (
       <Box key={`box-${one.name}`} flexDirection="column" gap={isDesktop ? 'sm' : 0} {...card(TINT.claude, one.isOn)}>
         <Box justifyContent="space-between" alignItems="center" gap={1}>

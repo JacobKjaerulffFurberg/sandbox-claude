@@ -39,7 +39,7 @@ It is safe to repeat. To update, run `git pull`, and then the same steps.
 
 ## Then tell the person
 
-- Restart Claude. Then open a new chat about a project and type `/box`. That chat now works in a sandbox: they type their task there. A panel opens beside it. It shows on a map what the sandbox can reach, and has buttons to answer when Claude asks for a website, a file or another project.
+- Restart Claude. Then open a new chat about a project and type `/sandboxed`. That chat now works in a sandbox: they type their task there. A panel opens beside it. It shows on a map what the sandbox can reach, and has buttons to answer when Claude asks for a website, a file or another project.
 - To work on several projects at once, they name them in the task. Claude asks for each one.
 - To get work out, press **Review and send** in the panel. If they use GitHub, they can sign in once with `gh auth login`. Then the pull requests are opened for them. Without it, their browser opens the page for it, filled in.
 - Or open a terminal in a project folder and run `sandbox terminal`. If Claude says they are not logged in, type `/login` there.

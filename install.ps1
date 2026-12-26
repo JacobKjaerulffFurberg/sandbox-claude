@@ -36,7 +36,7 @@ if ($missing.Count) {
     Write-Host 'After that, these change on this computer, if they are not like this yet:'
     Write-Host '  - All websites are blocked for sandboxes by default'
     Write-Host "  - Sandboxes can't use your SSH keys, browser or copied text (Docker Sandboxes restarts)"
-    Write-Host '  - /box in Claude, sandbox in the terminal (added to your Path), and an entry in Windows Terminal'
+    Write-Host '  - /sandboxed in Claude, sandbox in the terminal (added to your Path), and an entry in Windows Terminal'
 }
 if ($first.Count) { Write-Host 'Nothing was changed. After that first step, run this again.'; exit 3 }
 if ($missing.Count) {

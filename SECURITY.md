@@ -13,7 +13,7 @@ GitHub        <-  clean copy on your computer  <-  only when you press "Send"
 
 ### When Claude asks for a website
 
-Claude in the sandbox runs `ask-for-website NAME` and waits. The request shows up in the `/box` panel on your computer. Only your answer opens the website, there or with `sandbox permissions`, with a rule on your computer, for downloads, in that one sandbox. It can ask in the same way to send data there too. When the list in the panel has just changed, its buttons wait a second, and the keyboard never lands on **Allow** by itself. Then your computer writes "yes" or "no" in a file in the sandbox, so Claude knows it can go on. Claude could change that file, but it opens nothing: the rule decides. This is tested.
+Claude in the sandbox runs `ask-for-website NAME` and waits. The request shows up in the `/sandboxed` panel on your computer. Only your answer opens the website, there or with `sandbox permissions`, with a rule on your computer, for downloads, in that one sandbox. It can ask in the same way to send data there too. When the list in the panel has just changed, its buttons wait a second, and the keyboard never lands on **Allow** by itself. Then your computer writes "yes" or "no" in a file in the sandbox, so Claude knows it can go on. Claude could change that file, but it opens nothing: the rule decides. This is tested.
 
 ### When Claude asks for a file
 
@@ -42,7 +42,7 @@ Your computer gets the commits, checks them and shows them. It never runs or ope
 
 ### When a sandbox is used again
 
-A new chat goes on in the sandbox of the project. So everything that was installed or changed in there is still there, also a bad package, and so are the websites and folders that you allowed. It still can't reach more than that. For a task with something you don't trust, start with `/box new`, and delete that sandbox afterwards.
+A new chat goes on in the sandbox of the project. So everything that was installed or changed in there is still there, also a bad package, and so are the websites and folders that you allowed. It still can't reach more than that. For a task with something you don't trust, start with `/sandboxed new`, and delete that sandbox afterwards.
 
 ### When Docker images are kept
 
@@ -54,7 +54,7 @@ Only after your click can your computer reach the app in the sandbox, at an addr
 
 ### When your chat works in the sandbox
 
-After `/box`, what you type and the pictures you add go to Claude in the sandbox. Its answers and steps come back as text. The chat window itself is still the one on your computer, so this is how the two stay apart:
+After `/sandboxed`, what you type and the pictures you add go to Claude in the sandbox. Its answers and steps come back as text. The chat window itself is still the one on your computer, so this is how the two stay apart:
 
 - The Claude on your computer isn't asked for an answer. Only the title of the chat is made from what you typed, as in every chat.
 - All tools of your computer are refused in this chat. A step that you see, such as "Run a command in the sandbox", already happened in there. Nothing that comes back is run here.

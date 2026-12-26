@@ -73,14 +73,14 @@ const COMMANDS = {
     run: setup, max: 0, usage: '',
     about: 'Get this computer ready. Shows every change and asks first.',
     options: { check: { type: 'boolean' }, yes: { type: 'boolean' }, 'no-test': { type: 'boolean' }, 'no-shortcuts': { type: 'boolean' } },
-    help: ['--check         Only show what is missing. Changes nothing', '--yes           Do not ask. Only use it after reading the list', '--no-shortcuts  Leave out /box and the terminal command', '--no-test       Skip the isolation tests at the end'],
+    help: ['--check         Only show what is missing. Changes nothing', '--yes           Do not ask. Only use it after reading the list', '--no-shortcuts  Leave out /sandboxed and the terminal command', '--no-test       Skip the isolation tests at the end'],
     examples: ['sandbox setup --check', 'sandbox setup'],
   },
   install: {
     run: install, max: 0, usage: '',
-    about: 'Add /box to Claude, and sandbox to the terminal. Part of setup.',
+    about: 'Add /sandboxed to Claude, and sandbox to the terminal. Part of setup.',
     options: { 'no-shortcuts': { type: 'boolean' } },
-    help: ['--no-shortcuts  Only the button. Leaves out /box and the terminal command'],
+    help: ['--no-shortcuts  Only the button. Leaves out /sandboxed and the terminal command'],
     examples: ['sandbox install'],
   },
   watch: {
